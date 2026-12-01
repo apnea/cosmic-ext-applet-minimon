@@ -178,11 +178,17 @@ impl Sensor for Disks {
     fn update(&mut self) {
         let r = DiskRefreshKind::nothing().with_io_usage();
         self.disks.refresh_specifics(true, r);
-        let mut wr = 0;
-        let mut rd = 0;
+        let mut wr: u64 = 0;
+        let mut rd: u64 = 0;
+
+        // sysinfo may report the same block device multiple times.
+        let mut counted = std::collections::HashSet::new();
 
         for disk in self.disks.list() {
             let usage = disk.usage();
+            if !counted.insert(disk.name()) {
+                continue;
+            }
             wr += usage.written_bytes;
             rd += usage.read_bytes;
         }
