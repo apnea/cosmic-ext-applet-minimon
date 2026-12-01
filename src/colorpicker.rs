@@ -21,7 +21,7 @@ use cosmic::{
 use theme::iced::Slider;
 
 use crate::app::Message;
-use crate::config::{ChartColors, ChartKind, ColorVariant, DeviceKind};
+use crate::config::{ChartColors, ChartKind, ColorVariant, DeviceKind, ThemeMode};
 use crate::fl;
 use log::info;
 
@@ -122,7 +122,7 @@ pub trait DemoGraph {
     fn demo(&self) -> String;
     fn kind(&self) -> ChartKind;
     fn colors(&self) -> &ChartColors;
-    fn set_colors(&mut self, colors: &ChartColors);
+    fn set_colors(&mut self, colors: &ChartColors, mode: ThemeMode);
     fn color_choices(&self) -> Vec<(&'static str, ColorVariant)>;
     fn id(&self) -> Option<String>;
 }
@@ -138,6 +138,8 @@ pub struct ColorPicker {
     slider_green_val: u8,
     slider_blue_val: u8,
     slider_alpha_val: u8,
+    /// Current theme mode (dark/light)
+    theme_mode: ThemeMode,
 }
 
 impl Default for ColorPicker {
@@ -150,6 +152,7 @@ impl Default for ColorPicker {
             slider_green_val: 0,
             slider_blue_val: 0,
             slider_alpha_val: 0,
+            theme_mode: ThemeMode::current(),
         }
     }
 }
@@ -167,6 +170,7 @@ impl ColorPicker {
         info!("colorpicker::activate({device:?})");
         self.device = device;
         self.color_variant = ColorVariant::Background;
+        self.theme_mode = ThemeMode::current();
         self.demo_chart = Some(demo_chart);
     }
 
@@ -284,8 +288,8 @@ impl ColorPicker {
 
         if let Some(dmo) = self.demo_chart.as_mut() {
             let mut col = *dmo.colors();
-            col.set_color(color, self.color_variant);
-            dmo.set_colors(&col);
+            col.set_color(color, self.color_variant, self.theme_mode);
+            dmo.set_colors(&col, self.theme_mode);
 
             // Set the shading for sliders, this is required to be static lifetime
             COLOR_STOPS_RED_LOW.lock().unwrap()[1].color =
@@ -310,8 +314,8 @@ impl ColorPicker {
     pub fn default_colors(&mut self) {
         if let Some(dmo) = self.demo_chart.as_mut() {
             let colors = ChartColors::new(self.device, dmo.kind());
-            dmo.set_colors(&colors);
-            self.update_color(colors.get_color(self.color_variant));
+            dmo.set_colors(&colors, self.theme_mode);
+            self.update_color(colors.get_color(self.color_variant, self.theme_mode));
         } else {
             log::error!("Colorpicker::default_colors() No demo graph object!");
         }
@@ -324,7 +328,7 @@ impl ColorPicker {
     pub fn set_color_variant(&mut self, variant: ColorVariant) {
         if let Some(dmo) = self.demo_chart.as_mut() {
             self.color_variant = variant;
-            let color = dmo.colors().get_color(variant);
+            let color = dmo.colors().get_color(variant, self.theme_mode);
             self.update_color(color);
         } else {
             log::error!("Colorpicker::set_color_variant() No demo graph object!");

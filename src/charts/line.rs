@@ -49,13 +49,14 @@ impl<T: SampleValue> LineChart<T> {
         samples2: &VecDeque<T>,
         max: Option<T>,
         colors: &ChartColors,
+        mode: ThemeMode,
     ) -> Self {
         Self {
             steps,
             samples1: samples1.clone(),
             samples2: samples2.clone(),
             max_y: max,
-            colors: (*colors).into(),
+            colors: ChartColorsIced::from_chart_colors(colors, mode),
         }
     }
 }

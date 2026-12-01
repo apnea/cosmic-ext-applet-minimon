@@ -1,8 +1,7 @@
 use std::collections::VecDeque;
 
 use cosmic::cosmic_theme::palette::Srgba;
-
-use crate::config::ChartColors;
+use crate::config::{ChartColors, ThemeMode};
 
 use std::fmt::Write;
 
@@ -16,8 +15,8 @@ pub struct SvgColors {
     pub graph3: String,
 }
 
-impl From<ChartColors> for SvgColors {
-    fn from(graph_colors: ChartColors) -> Self {
+impl SvgColors {
+    pub fn new(colors: &ChartColors, mode: ThemeMode) -> SvgColors {
         fn to_hex(color: Srgba<u8>) -> String {
             format!(
                 "#{:02X}{:02X}{:02X}{:02X}",
@@ -25,24 +24,19 @@ impl From<ChartColors> for SvgColors {
             )
         }
 
+        let theme_colors = colors.for_theme(mode);
         SvgColors {
-            background: to_hex(graph_colors.background),
-            frame: to_hex(graph_colors.frame),
-            text: to_hex(graph_colors.text),
-            graph1: to_hex(graph_colors.graph1),
-            graph2: to_hex(graph_colors.graph2),
-            graph3: to_hex(graph_colors.graph3),
+            background: to_hex(theme_colors.background),
+            frame: to_hex(theme_colors.frame),
+            text: to_hex(theme_colors.text),
+            graph1: to_hex(theme_colors.graph1),
+            graph2: to_hex(theme_colors.graph2),
+            graph3: to_hex(theme_colors.graph3),
         }
     }
-}
 
-impl SvgColors {
-    pub fn new(colors: &ChartColors) -> SvgColors {
-        (*colors).into()
-    }
-
-    pub fn set_colors(&mut self, colors: &ChartColors) {
-        *self = (*colors).into();
+    pub fn set_colors(&mut self, colors: &ChartColors, mode: ThemeMode) {
+        *self = Self::new(colors, mode);
     }
 }
 
@@ -150,9 +144,11 @@ pub fn triple_line(
     max_y: f64,
     colors: &ChartColors,
     threshold: Option<f64>,
+    mode: ThemeMode,
 ) -> String {
-    let band_colors = [colors.graph1, colors.graph2, colors.graph3].map(band_fill_color);
-    let colors = SvgColors::new(colors);
+    let theme_colors = colors.for_theme(mode);
+    let band_colors = [theme_colors.graph1, theme_colors.graph2, theme_colors.graph3].map(band_fill_color);
+    let colors = SvgColors::new(colors, mode);
     let threshold = threshold.filter(|value| value.is_finite() && *value > 0.0);
     let max_y = max_y.max(threshold.unwrap_or(0.0) * 1.15).max(1.0);
     let mut svg = String::from(LINESVG_1);
@@ -865,7 +861,7 @@ mod tests {
 
     #[test]
     fn level_bar_fills_from_the_baseline_over_its_idle_track() {
-        let colors = SvgColors::new(&ChartColors::default());
+        let colors = SvgColors::new(&ChartColors::default(), ThemeMode::Dark);
         let svg = level_bars(&[40.0], &[LevelFill::Graph1], true, &colors);
 
         assert!(svg.starts_with(r#"<svg width="42" height="42""#));
@@ -884,7 +880,7 @@ mod tests {
 
     #[test]
     fn level_bar_stays_inside_the_frame_at_its_ends() {
-        let colors = SvgColors::new(&ChartColors::default());
+        let colors = SvgColors::new(&ChartColors::default(), ThemeMode::Dark);
         for (level, height) in [(0.0, 0.0), (100.0, 40.0), (150.0, 40.0), (-20.0, 0.0)] {
             let svg = level_bars(&[level], &[LevelFill::Graph1], true, &colors);
             let bars = bars_of(&svg);
@@ -901,7 +897,7 @@ mod tests {
 
     #[test]
     fn level_bars_of_two_readings_each_keep_their_own_color() {
-        let colors = SvgColors::new(&ChartColors::default());
+        let colors = SvgColors::new(&ChartColors::default(), ThemeMode::Dark);
         let svg = level_bars(
             &[25.0, 50.0],
             &[LevelFill::Graph1, LevelFill::Graph3],
@@ -956,11 +952,11 @@ mod tests {
         );
         let series = VecDeque::from([0.0, 8.0]);
         for (maximum, expected_y) in [(1.0, "6.22"), (16.0, "21.00")] {
-            let svg = triple_line([&series; 3], maximum, &colors, Some(8.0));
+            let svg = triple_line([&series; 3], maximum, &colors, Some(8.0), ThemeMode::Dark);
             assert!(svg.contains(&format!("M1,{expected_y} H41")));
             assert!(svg.rfind("<polyline").unwrap() < svg.find("stroke-dasharray").unwrap());
         }
-        let svg = triple_line([&series; 3], 8.0, &colors, None);
+        let svg = triple_line([&series; 3], 8.0, &colors, None, ThemeMode::Dark);
         assert!(!svg.contains("stroke-dasharray"));
     }
 
@@ -979,13 +975,14 @@ mod tests {
             4.0,
             &colors,
             None,
+            ThemeMode::Dark,
         );
         assert_eq!(svg.matches("<polyline").count(), 3);
         assert_eq!(svg.matches("<path fill=").count(), 3);
         assert!(!svg.contains("fill-opacity"));
         assert!(svg.rfind("<path").unwrap() < svg.find("<polyline").unwrap());
-        let svg_colors = SvgColors::new(&colors);
-        for (color, stroke) in [colors.graph1, colors.graph2, colors.graph3]
+        let svg_colors = SvgColors::new(&colors, ThemeMode::Dark);
+        for (color, stroke) in [colors.for_theme(ThemeMode::Dark).graph1, colors.for_theme(ThemeMode::Dark).graph2, colors.for_theme(ThemeMode::Dark).graph3]
             .into_iter()
             .zip([&svg_colors.graph1, &svg_colors.graph2, &svg_colors.graph3])
         {

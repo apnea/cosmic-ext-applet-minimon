@@ -27,12 +27,13 @@ impl HeatChart {
         samples: &VecDeque<f64>,
         max: Option<f64>,
         colors: &ChartColors,
+        mode: ThemeMode,
     ) -> Self {
         HeatChart {
             steps,
             samples: samples.clone(),
             max_y: max,
-            colors: (*colors).into(),
+            colors: ChartColorsIced::from_chart_colors(colors, mode),
         }
     }
 }

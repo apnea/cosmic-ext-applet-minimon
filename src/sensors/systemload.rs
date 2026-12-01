@@ -9,7 +9,7 @@ use sysinfo::{LoadAvg, System};
 use crate::{
     app::Message,
     colorpicker::DemoGraph,
-    config::{ChartColors, ChartKind, ColorVariant, DeviceKind, SystemLoadConfig},
+    config::{ChartColors, ChartKind, ColorVariant, DeviceKind, SystemLoadConfig, ThemeMode},
     fl,
 };
 
@@ -133,11 +133,13 @@ impl Sensor for SystemLoad {
         _height_hint: u16,
         _width_hint: u16,
     ) -> Container<'_, Message, cosmic::Theme, cosmic::Renderer> {
+        let mode = ThemeMode::current();
         let svg = crate::svg_graph::triple_line(
             [&self.samples[0], &self.samples[1], &self.samples[2]],
             self.scale(),
             self.config.colors(),
             Some(self.logical_cpus as f64),
+            mode,
         );
         super::svg_icon_container::<Message>(svg)
     }
@@ -166,7 +168,7 @@ impl Sensor for SystemLoad {
                     .toggler(self.config.icon_visible(), Message::ToggleSystemLoadIcon),
             )
             .add(crate::ui::chart_colors_row(
-                self.config.colors().graph1,
+                crate::ui::chart_swatch(self.config.colors(), ChartKind::Line, ThemeMode::current()),
                 Message::ColorPickerOpen(DeviceKind::SystemLoad, ChartKind::Line, None),
             ))
             .into()
@@ -191,11 +193,13 @@ impl DemoGraph for SystemLoad {
             .iter()
             .map(|value| self.logical_cpus as f64 * 0.9 + value * 0.1)
             .collect();
+        let mode = ThemeMode::current();
         crate::svg_graph::triple_line(
             [&samples, &five, &fifteen],
             2.0 * self.logical_cpus as f64,
             self.config.colors(),
             Some(self.logical_cpus as f64),
+            mode,
         )
     }
 
@@ -203,7 +207,7 @@ impl DemoGraph for SystemLoad {
         self.config.colors()
     }
 
-    fn set_colors(&mut self, colors: &ChartColors) {
+    fn set_colors(&mut self, colors: &ChartColors, _mode: ThemeMode) {
         *self.config.colors_mut() = *colors;
     }
 

@@ -14,7 +14,7 @@ use crate::colorpicker::DemoGraph;
 use crate::config::DeviceKind;
 use crate::ui;
 use crate::{
-    config::{ChartColors, ChartKind, ColorVariant, GpuTempConfig, GpuUsageConfig, GpuVramConfig},
+    config::{ChartColors, ChartKind, ColorVariant, GpuTempConfig, GpuUsageConfig, GpuVramConfig, ThemeMode},
     fl,
     svg_graph::SvgColors,
 };
@@ -163,7 +163,7 @@ impl GpuGraph {
             id: id.to_owned(),
             samples: BoundedVecDeque::from_iter(std::iter::repeat_n(0.0, MAX_SAMPLES), MAX_SAMPLES),
             graph_options: super::GRAPH_OPTIONS_RING_LINE.clone(),
-            svg_colors: SvgColors::new(&ChartColors::default()),
+            svg_colors: SvgColors::new(&ChartColors::default(), ThemeMode::current()),
             disabled: false,
             disabled_colors: SvgColors {
                 background: String::from("#FFFFFF20"),
@@ -180,7 +180,7 @@ impl GpuGraph {
     fn update_config(&mut self, config: &dyn Any, _refresh_rate: u32) {
         if let Some(cfg) = config.downcast_ref::<GpuUsageConfig>() {
             self.config = cfg.clone();
-            self.svg_colors = SvgColors::new(cfg.colors());
+            self.svg_colors = SvgColors::new(cfg.colors(), ThemeMode::current());
         }
     }
 
@@ -192,6 +192,7 @@ impl GpuGraph {
 
     #[cfg(feature = "lyon_charts")]
     pub fn chart<'a>(&self) -> cosmic::widget::Container<crate::app::Message, Theme, Renderer> {
+        let mode = ThemeMode::current();
         if self.config.kind == ChartKind::Ring {
             let mut latest = self.latest_sample();
             let mut text = String::with_capacity(10);
@@ -216,6 +217,7 @@ impl GpuGraph {
                 latest as f32,
                 &text,
                 &self.config.colors,
+                mode,
             ))
         } else {
             chart_container!(crate::charts::line::LineChart::new(
@@ -224,6 +226,7 @@ impl GpuGraph {
                 &VecDeque::new(),
                 Some(100.0),
                 &self.config.colors,
+                mode,
             ))
         }
     }
@@ -351,9 +354,9 @@ impl DemoGraph for GpuGraph {
         self.config.colors()
     }
 
-    fn set_colors(&mut self, colors: &ChartColors) {
+    fn set_colors(&mut self, colors: &ChartColors, mode: ThemeMode) {
         *self.config.colors_mut() = *colors;
-        self.svg_colors.set_colors(colors);
+        self.svg_colors.set_colors(colors, mode);
     }
 
     fn color_choices(&self) -> Vec<(&'static str, ColorVariant)> {
@@ -396,7 +399,7 @@ impl VramGraph {
             samples: BoundedVecDeque::from_iter(std::iter::repeat_n(0.0, MAX_SAMPLES), MAX_SAMPLES),
             graph_options: super::GRAPH_OPTIONS_RING_LINE.clone(),
             total,
-            svg_colors: SvgColors::new(&ChartColors::default()),
+            svg_colors: SvgColors::new(&ChartColors::default(), ThemeMode::current()),
             disabled: false,
             disabled_colors: SvgColors {
                 background: String::from("#FFFFFF20"),
@@ -413,7 +416,7 @@ impl VramGraph {
     fn update_config(&mut self, config: &dyn Any, _refresh_rate: u32) {
         if let Some(cfg) = config.downcast_ref::<GpuVramConfig>() {
             self.config = cfg.clone();
-            self.svg_colors = SvgColors::new(cfg.colors());
+            self.svg_colors = SvgColors::new(cfg.colors(), ThemeMode::current());
         }
     }
 
@@ -427,6 +430,7 @@ impl VramGraph {
     pub fn chart<'a>(
         &self,
     ) -> cosmic::widget::Container<crate::app::Message, cosmic::Theme, cosmic::Renderer> {
+        let mode = ThemeMode::current();
         if self.config.kind == ChartKind::Ring {
             let latest = self.latest_sample();
             let mut text = String::with_capacity(10);
@@ -455,6 +459,7 @@ impl VramGraph {
                 pct,
                 &text,
                 &self.config.colors,
+                mode,
             ))
         } else {
             chart_container!(crate::charts::line::LineChart::new(
@@ -463,6 +468,7 @@ impl VramGraph {
                 &VecDeque::new(),
                 Some(self.total),
                 &self.config.colors,
+                mode,
             ))
         }
     }
@@ -582,7 +588,7 @@ impl TempGraph {
             unit_options: super::UNIT_OPTIONS.to_vec(),
             graph_options: super::GRAPH_OPTIONS_RING_LINE_HEAT.clone(),
             max_temp: 100.0,
-            svg_colors: SvgColors::new(&ChartColors::default()),
+            svg_colors: SvgColors::new(&ChartColors::default(), ThemeMode::current()),
             disabled: false,
             disabled_colors: SvgColors {
                 background: String::from("#FFFFFF20"),
@@ -600,7 +606,7 @@ impl TempGraph {
         if let Some(cfg) = config.downcast_ref::<GpuTempConfig>() {
             self.samples.set_floor(cfg.min_temp);
             self.config = cfg.clone();
-            self.svg_colors = SvgColors::new(cfg.colors());
+            self.svg_colors = SvgColors::new(cfg.colors(), ThemeMode::current());
         }
     }
 
@@ -612,6 +618,7 @@ impl TempGraph {
     pub fn chart(
         &self,
     ) -> cosmic::widget::Container<crate::app::Message, cosmic::Theme, cosmic::Renderer> {
+        let mode = ThemeMode::current();
         match self.config.kind {
             ChartKind::Ring => {
                 let mut latest = self.latest_sample();
@@ -637,6 +644,7 @@ impl TempGraph {
                     } else {
                         &self.config.colors
                     },
+                    mode,
                 ))
             }
             ChartKind::Line => chart_container!(crate::charts::line::LineChart::new(
@@ -649,6 +657,7 @@ impl TempGraph {
                 } else {
                     &self.config.colors
                 },
+                mode,
             )),
             ChartKind::Heat => chart_container!(crate::charts::heat::HeatChart::new(
                 MAX_SAMPLES,
@@ -659,6 +668,7 @@ impl TempGraph {
                 } else {
                     &self.config.colors
                 },
+                mode,
             )),
         }
     }
@@ -790,9 +800,9 @@ impl DemoGraph for TempGraph {
         self.config.colors()
     }
 
-    fn set_colors(&mut self, colors: &ChartColors) {
+    fn set_colors(&mut self, colors: &ChartColors, mode: ThemeMode) {
         *self.config.colors_mut() = *colors;
-        self.svg_colors.set_colors(colors);
+        self.svg_colors.set_colors(colors, mode);
     }
 
     fn color_choices(&self) -> Vec<(&'static str, ColorVariant)> {
@@ -869,9 +879,9 @@ impl DemoGraph for VramGraph {
         self.config.colors()
     }
 
-    fn set_colors(&mut self, colors: &ChartColors) {
+    fn set_colors(&mut self, colors: &ChartColors, mode: ThemeMode) {
         *self.config.colors_mut() = *colors;
-        self.svg_colors.set_colors(colors);
+        self.svg_colors.set_colors(colors, mode);
     }
 
     fn color_choices(&self) -> Vec<(&'static str, ColorVariant)> {
@@ -1035,7 +1045,7 @@ impl Gpu {
                 move |choice| Message::GpuSelectGraphType(id.clone(), DeviceKind::Gpu, choice),
             ))
             .add(ui::chart_color_row(
-                config.colors().graph1,
+                ui::chart_swatch(config.colors(), kind, ThemeMode::current()),
                 Message::ColorPickerOpen(DeviceKind::Gpu, kind, Some(self.id())),
             ))
             .into()
@@ -1075,7 +1085,7 @@ impl Gpu {
                 move |choice| Message::GpuSelectGraphType(id.clone(), DeviceKind::Vram, choice),
             ))
             .add(ui::chart_color_row(
-                config.colors().graph1,
+                ui::chart_swatch(config.colors(), kind, ThemeMode::current()),
                 Message::ColorPickerOpen(DeviceKind::Vram, kind, Some(self.id())),
             ))
             .into()
@@ -1131,7 +1141,7 @@ impl Gpu {
                 },
             ))
             .add(ui::chart_color_row(
-                ui::chart_swatch(config.colors(), kind),
+                ui::chart_swatch(config.colors(), kind, ThemeMode::current()),
                 Message::ColorPickerOpen(DeviceKind::GpuTemp, kind, Some(self.id())),
             ))
             .into()
