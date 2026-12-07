@@ -954,6 +954,7 @@ dependencies = [
  "nvml-wrapper",
  "rust-embed",
  "serde",
+ "serde_json",
  "sha2",
  "sysinfo",
  "systemd-journal-logger",

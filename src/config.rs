@@ -3,8 +3,10 @@ use std::collections::HashMap;
 use cosmic::{
     cosmic_config::{self, CosmicConfigEntry, cosmic_config_derive::CosmicConfigEntry},
     cosmic_theme::palette::Srgba,
+    theme,
 };
 use serde::{Deserialize, Serialize};
+use serde_json;
 
 use crate::{fl, sensors::TempUnit};
 
@@ -16,6 +18,22 @@ pub enum ColorVariant {
     Graph1,
     Graph2,
     Graph3,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThemeMode {
+    Dark,
+    Light,
+}
+
+impl ThemeMode {
+    pub fn current() -> Self {
+        if theme::is_dark() {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,9 +104,68 @@ impl std::fmt::Display for DeviceKind {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, CosmicConfigEntry, PartialEq, Eq)]
+#[version = 2]
+pub struct ChartColors {
+    pub dark: ThemeChartColors,
+    pub light: ThemeChartColors,
+}
+
+impl<'de> serde::Deserialize<'de> for ChartColors {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        // Parse once into a Value so both formats can be tried from the same tree
+        // (serde deserializers are single-use).
+        let value = serde_json::Value::deserialize(deserializer)?;
+
+        // Try new format first (per-theme dark/light colors)
+        #[derive(Deserialize)]
+        struct NewFormat {
+            dark: ThemeChartColors,
+            light: ThemeChartColors,
+        }
+        if let Ok(new) = serde_json::from_value::<NewFormat>(value.clone()) {
+            return Ok(ChartColors {
+                dark: new.dark,
+                light: new.light,
+            });
+        }
+
+        // Try old format (flat fields) and migrate: apply the same colors to both modes
+        #[derive(Deserialize)]
+        struct OldFormat {
+            background: Srgba<u8>,
+            frame: Srgba<u8>,
+            text: Srgba<u8>,
+            graph1: Srgba<u8>,
+            graph2: Srgba<u8>,
+            graph3: Srgba<u8>,
+        }
+        if let Ok(old) = serde_json::from_value::<OldFormat>(value) {
+            let theme_colors = ThemeChartColors {
+                background: old.background,
+                frame: old.frame,
+                text: old.text,
+                graph1: old.graph1,
+                graph2: old.graph2,
+                graph3: old.graph3,
+            };
+            return Ok(ChartColors {
+                dark: theme_colors,
+                light: theme_colors,
+            });
+        }
+
+        // If both fail, use defaults
+        Ok(ChartColors::default())
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, CosmicConfigEntry, PartialEq, Eq)]
 #[version = 1]
-pub struct ChartColors {
+pub struct ThemeChartColors {
     pub background: Srgba<u8>,
     pub frame: Srgba<u8>,
     pub text: Srgba<u8>,
@@ -103,7 +180,7 @@ macro_rules! rgba {
     };
 }
 
-impl Default for ChartColors {
+impl Default for ThemeChartColors {
     fn default() -> Self {
         Self {
             background: rgba!(0x2b, 0x2b, 0x2b, 0xff),
@@ -116,124 +193,333 @@ impl Default for ChartColors {
     }
 }
 
-impl ChartColors {
-    pub fn new(device: DeviceKind, chart: ChartKind) -> Self {
+impl ThemeChartColors {
+    pub fn new_dark(device: DeviceKind, chart: ChartKind) -> Self {
         match device {
-            DeviceKind::SystemLoad => ChartColors {
+            DeviceKind::SystemLoad => ThemeChartColors {
                 graph1: rgba!(47, 141, 255, 255),
                 graph2: rgba!(0, 220, 120, 255),
                 graph3: rgba!(255, 165, 0, 255),
                 ..Default::default()
             },
             DeviceKind::Cpu => match chart {
-                ChartKind::Ring => ChartColors {
+                ChartKind::Ring => ThemeChartColors {
                     graph1: rgba!(255, 6, 0, 255),
                     ..Default::default()
                 },
-                ChartKind::Line | ChartKind::VerticalBar => ChartColors {
+                ChartKind::Line | ChartKind::VerticalBar => ThemeChartColors {
                     graph1: rgba!(255, 6, 0, 85),
                     ..Default::default()
                 },
-                ChartKind::StackedBars => ChartColors {
+                ChartKind::StackedBars => ThemeChartColors {
                     graph1: rgba!(80, 80, 255, 255),
                     graph2: rgba!(255, 0, 0, 255),
                     ..Default::default()
                 },
-                ChartKind::Heat => ChartColors::default(),
+                ChartKind::Heat => ThemeChartColors::default(),
             },
 
             DeviceKind::CpuTemp => match chart {
-                ChartKind::Ring => ChartColors {
+                ChartKind::Ring => ThemeChartColors {
                     graph1: rgba!(255, 6, 0, 255),
                     ..Default::default()
                 },
-                ChartKind::Line | ChartKind::VerticalBar => ChartColors {
+                ChartKind::Line | ChartKind::VerticalBar => ThemeChartColors {
                     graph1: rgba!(255, 90, 0, 85),
                     ..Default::default()
                 },
-                _ => ChartColors::default(),
+                _ => ThemeChartColors::default(),
             },
 
             DeviceKind::Memory => match chart {
-                ChartKind::Ring => ChartColors {
+                ChartKind::Ring => ThemeChartColors {
                     graph1: rgba!(29, 172, 214, 255),
                     graph3: rgba!(44, 87, 101, 255),
                     ..Default::default()
                 },
-                ChartKind::Line | ChartKind::VerticalBar => ChartColors {
+                ChartKind::Line | ChartKind::VerticalBar => ThemeChartColors {
                     graph1: rgba!(29, 172, 214, 140),
                     graph3: rgba!(44, 87, 101, 140),
                     ..Default::default()
                 },
-                _ => ChartColors::default(),
+                _ => ThemeChartColors::default(),
             },
 
-            DeviceKind::Network(_) => ChartColors {
+            DeviceKind::Network(_) => ThemeChartColors {
                 graph1: rgba!(47, 141, 255, 85),
                 graph2: rgba!(0, 255, 0, 85),
                 ..Default::default()
             },
 
-            DeviceKind::Disks(_) => ChartColors {
+            DeviceKind::Disks(_) => ThemeChartColors {
                 graph1: rgba!(255, 102, 0, 85),
                 graph2: rgba!(255, 255, 0, 85),
                 ..Default::default()
             },
             DeviceKind::Gpu => match chart {
-                ChartKind::Ring => ChartColors {
+                ChartKind::Ring => ThemeChartColors {
                     graph1: rgba!(0, 255, 0, 255),
                     ..Default::default()
                 },
-                ChartKind::Line | ChartKind::VerticalBar => ChartColors {
+                ChartKind::Line | ChartKind::VerticalBar => ThemeChartColors {
                     graph1: rgba!(0, 255, 0, 85),
                     ..Default::default()
                 },
-                _ => ChartColors::default(),
+                _ => ThemeChartColors::default(),
             },
             DeviceKind::Vram => match chart {
-                ChartKind::Ring => ChartColors {
+                ChartKind::Ring => ThemeChartColors {
                     graph1: rgba!(0, 255, 0, 255),
                     ..Default::default()
                 },
-                ChartKind::Line | ChartKind::VerticalBar => ChartColors {
+                ChartKind::Line | ChartKind::VerticalBar => ThemeChartColors {
                     graph1: rgba!(0, 255, 0, 85),
                     ..Default::default()
                 },
-                _ => ChartColors::default(),
+                _ => ThemeChartColors::default(),
             },
             DeviceKind::GpuTemp => match chart {
-                ChartKind::Ring => ChartColors {
+                ChartKind::Ring => ThemeChartColors {
                     graph1: rgba!(255, 6, 0, 255),
                     ..Default::default()
                 },
-                ChartKind::Line | ChartKind::VerticalBar => ChartColors {
+                ChartKind::Line | ChartKind::VerticalBar => ThemeChartColors {
                     graph1: rgba!(255, 6, 0, 85),
                     ..Default::default()
                 },
-                _ => ChartColors::default(),
+                _ => ThemeChartColors::default(),
             },
         }
     }
 
-    pub fn set_color(&mut self, srgb: Srgba<u8>, variant: ColorVariant) {
-        match variant {
-            ColorVariant::Background => self.background = srgb,
-            ColorVariant::Frame => self.frame = srgb,
-            ColorVariant::Text => self.text = srgb,
-            ColorVariant::Graph1 => self.graph1 = srgb,
-            ColorVariant::Graph2 => self.graph2 = srgb,
-            ColorVariant::Graph3 => self.graph3 = srgb,
+    pub fn new_light(device: DeviceKind, chart: ChartKind) -> Self {
+        match device {
+            DeviceKind::SystemLoad => ThemeChartColors {
+                background: rgba!(0xf0, 0xf0, 0xf0, 0xff),
+                frame: rgba!(0x33, 0x33, 0x33, 0xff),
+                text: rgba!(0x33, 0x33, 0x33, 0xff),
+                graph1: rgba!(0x00, 0x66, 0xcc, 255),
+                graph2: rgba!(0x00, 0xaa, 0x55, 255),
+                graph3: rgba!(0xcc, 0x77, 0x00, 255),
+            },
+            DeviceKind::Cpu => match chart {
+                ChartKind::Ring => ThemeChartColors {
+                    background: rgba!(0xf0, 0xf0, 0xf0, 0xff),
+                    frame: rgba!(0x33, 0x33, 0x33, 0xff),
+                    text: rgba!(0x33, 0x33, 0x33, 0xff),
+                    graph1: rgba!(0xcc, 0x00, 0x00, 255),
+                    ..Default::default()
+                },
+                ChartKind::Line | ChartKind::VerticalBar => ThemeChartColors {
+                    background: rgba!(0xf0, 0xf0, 0xf0, 0xff),
+                    frame: rgba!(0x33, 0x33, 0x33, 0xff),
+                    text: rgba!(0x33, 0x33, 0x33, 0xff),
+                    graph1: rgba!(0xcc, 0x00, 0x00, 85),
+                    ..Default::default()
+                },
+                ChartKind::StackedBars => ThemeChartColors {
+                    background: rgba!(0xf0, 0xf0, 0xf0, 0xff),
+                    frame: rgba!(0x33, 0x33, 0x33, 0xff),
+                    text: rgba!(0x33, 0x33, 0x33, 0xff),
+                    graph1: rgba!(0x33, 0x33, 0xcc, 255),
+                    graph2: rgba!(0xcc, 0x00, 0x00, 255),
+                    ..Default::default()
+                },
+                ChartKind::Heat => ThemeChartColors {
+                    background: rgba!(0xf0, 0xf0, 0xf0, 0xff),
+                    frame: rgba!(0x33, 0x33, 0x33, 0xff),
+                    text: rgba!(0x33, 0x33, 0x33, 0xff),
+                    ..Default::default()
+                },
+            },
+
+            DeviceKind::CpuTemp => match chart {
+                ChartKind::Ring => ThemeChartColors {
+                    background: rgba!(0xf0, 0xf0, 0xf0, 0xff),
+                    frame: rgba!(0x33, 0x33, 0x33, 0xff),
+                    text: rgba!(0x33, 0x33, 0x33, 0xff),
+                    graph1: rgba!(0xcc, 0x33, 0x00, 255),
+                    ..Default::default()
+                },
+                ChartKind::Line | ChartKind::VerticalBar => ThemeChartColors {
+                    background: rgba!(0xf0, 0xf0, 0xf0, 0xff),
+                    frame: rgba!(0x33, 0x33, 0x33, 0xff),
+                    text: rgba!(0x33, 0x33, 0x33, 0xff),
+                    graph1: rgba!(0xcc, 0x33, 0x00, 85),
+                    ..Default::default()
+                },
+                _ => ThemeChartColors {
+                    background: rgba!(0xf0, 0xf0, 0xf0, 0xff),
+                    frame: rgba!(0x33, 0x33, 0x33, 0xff),
+                    text: rgba!(0x33, 0x33, 0x33, 0xff),
+                    ..Default::default()
+                },
+            },
+
+            DeviceKind::Memory => match chart {
+                ChartKind::Ring => ThemeChartColors {
+                    background: rgba!(0xf0, 0xf0, 0xf0, 0xff),
+                    frame: rgba!(0x33, 0x33, 0x33, 0xff),
+                    text: rgba!(0x33, 0x33, 0x33, 0xff),
+                    graph1: rgba!(0x00, 0x88, 0xbb, 255),
+                    graph3: rgba!(0x22, 0x44, 0x55, 255),
+                    ..Default::default()
+                },
+                ChartKind::Line | ChartKind::VerticalBar => ThemeChartColors {
+                    background: rgba!(0xf0, 0xf0, 0xf0, 0xff),
+                    frame: rgba!(0x33, 0x33, 0x33, 0xff),
+                    text: rgba!(0x33, 0x33, 0x33, 0xff),
+                    graph1: rgba!(0x00, 0x88, 0xbb, 140),
+                    graph3: rgba!(0x22, 0x44, 0x55, 140),
+                    ..Default::default()
+                },
+                _ => ThemeChartColors {
+                    background: rgba!(0xf0, 0xf0, 0xf0, 0xff),
+                    frame: rgba!(0x33, 0x33, 0x33, 0xff),
+                    text: rgba!(0x33, 0x33, 0x33, 0xff),
+                    ..Default::default()
+                },
+            },
+
+            DeviceKind::Network(_) => ThemeChartColors {
+                background: rgba!(0xf0, 0xf0, 0xf0, 0xff),
+                frame: rgba!(0x33, 0x33, 0x33, 0xff),
+                text: rgba!(0x33, 0x33, 0x33, 0xff),
+                graph1: rgba!(0x00, 0x66, 0xcc, 85),
+                graph2: rgba!(0x00, 0xcc, 0x00, 85),
+                ..Default::default()
+            },
+
+            DeviceKind::Disks(_) => ThemeChartColors {
+                background: rgba!(0xf0, 0xf0, 0xf0, 0xff),
+                frame: rgba!(0x33, 0x33, 0x33, 0xff),
+                text: rgba!(0x33, 0x33, 0x33, 0xff),
+                graph1: rgba!(0xcc, 0x55, 0x00, 85),
+                graph2: rgba!(0xcc, 0xcc, 0x00, 85),
+                ..Default::default()
+            },
+            DeviceKind::Gpu => match chart {
+                ChartKind::Ring => ThemeChartColors {
+                    background: rgba!(0xf0, 0xf0, 0xf0, 0xff),
+                    frame: rgba!(0x33, 0x33, 0x33, 0xff),
+                    text: rgba!(0x33, 0x33, 0x33, 0xff),
+                    graph1: rgba!(0x00, 0xaa, 0x00, 255),
+                    ..Default::default()
+                },
+                ChartKind::Line | ChartKind::VerticalBar => ThemeChartColors {
+                    background: rgba!(0xf0, 0xf0, 0xf0, 0xff),
+                    frame: rgba!(0x33, 0x33, 0x33, 0xff),
+                    text: rgba!(0x33, 0x33, 0x33, 0xff),
+                    graph1: rgba!(0x00, 0xaa, 0x00, 85),
+                    ..Default::default()
+                },
+                _ => ThemeChartColors {
+                    background: rgba!(0xf0, 0xf0, 0xf0, 0xff),
+                    frame: rgba!(0x33, 0x33, 0x33, 0xff),
+                    text: rgba!(0x33, 0x33, 0x33, 0xff),
+                    ..Default::default()
+                },
+            },
+            DeviceKind::Vram => match chart {
+                ChartKind::Ring => ThemeChartColors {
+                    background: rgba!(0xf0, 0xf0, 0xf0, 0xff),
+                    frame: rgba!(0x33, 0x33, 0x33, 0xff),
+                    text: rgba!(0x33, 0x33, 0x33, 0xff),
+                    graph1: rgba!(0x00, 0xaa, 0x00, 255),
+                    ..Default::default()
+                },
+                ChartKind::Line | ChartKind::VerticalBar => ThemeChartColors {
+                    background: rgba!(0xf0, 0xf0, 0xf0, 0xff),
+                    frame: rgba!(0x33, 0x33, 0x33, 0xff),
+                    text: rgba!(0x33, 0x33, 0x33, 0xff),
+                    graph1: rgba!(0x00, 0xaa, 0x00, 85),
+                    ..Default::default()
+                },
+                _ => ThemeChartColors {
+                    background: rgba!(0xf0, 0xf0, 0xf0, 0xff),
+                    frame: rgba!(0x33, 0x33, 0x33, 0xff),
+                    text: rgba!(0x33, 0x33, 0x33, 0xff),
+                    ..Default::default()
+                },
+            },
+            DeviceKind::GpuTemp => match chart {
+                ChartKind::Ring => ThemeChartColors {
+                    background: rgba!(0xf0, 0xf0, 0xf0, 0xff),
+                    frame: rgba!(0x33, 0x33, 0x33, 0xff),
+                    text: rgba!(0x33, 0x33, 0x33, 0xff),
+                    graph1: rgba!(0xcc, 0x00, 0x00, 255),
+                    ..Default::default()
+                },
+                ChartKind::Line | ChartKind::VerticalBar => ThemeChartColors {
+                    background: rgba!(0xf0, 0xf0, 0xf0, 0xff),
+                    frame: rgba!(0x33, 0x33, 0x33, 0xff),
+                    text: rgba!(0x33, 0x33, 0x33, 0xff),
+                    graph1: rgba!(0xcc, 0x00, 0x00, 85),
+                    ..Default::default()
+                },
+                _ => ThemeChartColors {
+                    background: rgba!(0xf0, 0xf0, 0xf0, 0xff),
+                    frame: rgba!(0x33, 0x33, 0x33, 0xff),
+                    text: rgba!(0x33, 0x33, 0x33, 0xff),
+                    ..Default::default()
+                },
+            },
+        }
+    }
+}
+
+impl Default for ChartColors {
+    fn default() -> Self {
+        Self {
+            dark: ThemeChartColors::default(),
+            light: ThemeChartColors::default(),
+        }
+    }
+}
+
+impl ChartColors {
+    pub fn new(device: DeviceKind, chart: ChartKind) -> Self {
+        Self {
+            dark: ThemeChartColors::new_dark(device, chart),
+            light: ThemeChartColors::new_light(device, chart),
         }
     }
 
-    pub fn get_color(self, variant: ColorVariant) -> Srgba<u8> {
+    pub fn for_theme(&self, mode: ThemeMode) -> &ThemeChartColors {
+        match mode {
+            ThemeMode::Dark => &self.dark,
+            ThemeMode::Light => &self.light,
+        }
+    }
+
+    pub fn for_theme_mut(&mut self, mode: ThemeMode) -> &mut ThemeChartColors {
+        match mode {
+            ThemeMode::Dark => &mut self.dark,
+            ThemeMode::Light => &mut self.light,
+        }
+    }
+
+    pub fn set_color(&mut self, srgb: Srgba<u8>, variant: ColorVariant, mode: ThemeMode) {
+        let colors = self.for_theme_mut(mode);
         match variant {
-            ColorVariant::Background => self.background,
-            ColorVariant::Frame => self.frame,
-            ColorVariant::Text => self.text,
-            ColorVariant::Graph1 => self.graph1,
-            ColorVariant::Graph2 => self.graph2,
-            ColorVariant::Graph3 => self.graph3,
+            ColorVariant::Background => colors.background = srgb,
+            ColorVariant::Frame => colors.frame = srgb,
+            ColorVariant::Text => colors.text = srgb,
+            ColorVariant::Graph1 => colors.graph1 = srgb,
+            ColorVariant::Graph2 => colors.graph2 = srgb,
+            ColorVariant::Graph3 => colors.graph3 = srgb,
+        }
+    }
+
+    pub fn get_color(&self, variant: ColorVariant, mode: ThemeMode) -> Srgba<u8> {
+        let colors = self.for_theme(mode);
+        match variant {
+            ColorVariant::Background => colors.background,
+            ColorVariant::Frame => colors.frame,
+            ColorVariant::Text => colors.text,
+            ColorVariant::Graph1 => colors.graph1,
+            ColorVariant::Graph2 => colors.graph2,
+            ColorVariant::Graph3 => colors.graph3,
         }
     }
 }
@@ -343,7 +629,10 @@ macro_rules! make_config {
                 self.colors.get(self.chart)
             }
             pub fn value_style(&self, variant: ColorVariant) -> cosmic::theme::Text {
-                value_style(self.use_graph_colors, self.colors().get_color(variant))
+                value_style(
+                    self.use_graph_colors,
+                    self.colors().get_color(variant, ThemeMode::current()),
+                )
             }
             pub fn colors_mut(&mut self) -> &mut ChartColors {
                 self.colors.get_mut(self.chart)
@@ -728,8 +1017,8 @@ mod tests {
         config.use_graph_colors = true;
         for kind in [ChartKind::Ring, ChartKind::Line] {
             config.chart = kind;
-            config.colors_mut().graph1 = Srgba::new(10, 20, 30, 40);
-            config.colors_mut().graph3 = Srgba::new(50, 60, 70, 80);
+            config.colors_mut().for_theme_mut(ThemeMode::Dark).graph1 = Srgba::new(10, 20, 30, 40);
+            config.colors_mut().for_theme_mut(ThemeMode::Dark).graph3 = Srgba::new(50, 60, 70, 80);
             for (series, expected) in [
                 (ColorVariant::Graph1, (10, 20, 30)),
                 (ColorVariant::Graph3, (50, 60, 70)),
@@ -751,11 +1040,11 @@ mod tests {
         // picking colors for one paints the other, and a config saved before
         // the bar chart existed already has the colors it needs.
         let mut colors = Colors::new(DeviceKind::Memory);
-        colors.get_mut(ChartKind::VerticalBar).graph1 = Srgba::new(1, 2, 3, 4);
-        assert_eq!(colors.get(ChartKind::Line).graph1, Srgba::new(1, 2, 3, 4));
+        colors.get_mut(ChartKind::VerticalBar).for_theme_mut(ThemeMode::Dark).graph1 = Srgba::new(1, 2, 3, 4);
+        assert_eq!(colors.get(ChartKind::Line).for_theme(ThemeMode::Dark).graph1, Srgba::new(1, 2, 3, 4));
         assert_eq!(
-            ChartColors::new(DeviceKind::Cpu, ChartKind::VerticalBar).graph1,
-            ChartColors::new(DeviceKind::Cpu, ChartKind::Line).graph1
+            ChartColors::new(DeviceKind::Cpu, ChartKind::VerticalBar).for_theme(ThemeMode::Dark).graph1,
+            ChartColors::new(DeviceKind::Cpu, ChartKind::Line).for_theme(ThemeMode::Dark).graph1
         );
     }
 

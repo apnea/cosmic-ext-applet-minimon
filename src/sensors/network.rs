@@ -6,7 +6,7 @@ use sysinfo::Networks;
 
 use crate::{
     colorpicker::DemoGraph,
-    config::{ChartColors, ChartKind, ColorVariant, DeviceKind, NetworkConfig, NetworkVariant},
+    config::{ChartColors, ChartKind, ColorVariant, DeviceKind, NetworkConfig, NetworkVariant, ThemeMode},
     fl,
     svg_graph::SvgColors,
 };
@@ -143,9 +143,9 @@ impl DemoGraph for Network {
         self.config.colors()
     }
 
-    fn set_colors(&mut self, colors: &ChartColors) {
+    fn set_colors(&mut self, colors: &ChartColors, mode: ThemeMode) {
         *self.config.colors_mut() = *colors;
-        self.svg_colors.set_colors(colors);
+        self.svg_colors.set_colors(colors, mode);
     }
 
     fn color_choices(&self) -> Vec<(&'static str, ColorVariant)> {
@@ -177,7 +177,7 @@ impl Sensor for Network {
                 self.networks.refresh(true);
             }
             self.config = cfg.clone();
-            self.svg_colors.set_colors(cfg.colors());
+            self.svg_colors.set_colors(cfg.colors(), ThemeMode::current());
             self.refresh_rate = refresh_rate;
 
             if self.config.show_bytes {
@@ -230,6 +230,7 @@ impl Sensor for Network {
     fn chart(
         &self,
     ) -> cosmic::widget::Container<crate::app::Message, cosmic::Theme, cosmic::Renderer> {
+        let mode = ThemeMode::current();
         let mut colors = self.config.colors;
         match self.config.variant {
             NetworkVariant::Combined => {
@@ -242,6 +243,7 @@ impl Sensor for Network {
                     &self.upload,
                     self.max_y,
                     &colors,
+                    mode,
                 ))
             }
             NetworkVariant::Download => {
@@ -254,6 +256,7 @@ impl Sensor for Network {
                     &VecDeque::new(),
                     self.max_y,
                     &colors,
+                    mode,
                 ))
             }
             NetworkVariant::Upload => {
@@ -266,6 +269,7 @@ impl Sensor for Network {
                     &VecDeque::new(),
                     self.max_y,
                     &colors,
+                    mode,
                 ))
             }
         }
@@ -403,10 +407,11 @@ impl Sensor for Network {
         }
 
         // The upload chart is drawn with the second graph color.
+        let theme_colors = config.colors().for_theme(ThemeMode::current());
         let swatch = if variant == NetworkVariant::Upload {
-            config.colors().graph2
+            theme_colors.graph2
         } else {
-            config.colors().graph1
+            theme_colors.graph1
         };
 
         section
@@ -433,7 +438,7 @@ impl Default for Network {
             max_y: None,
             dropdown_options: ["b", "Kb", "Mb", "Gb", "Tb"].into(),
             graph_options: super::GRAPH_OPTIONS_LINE_BARS.clone(),
-            svg_colors: SvgColors::new(&ChartColors::default()),
+            svg_colors: SvgColors::new(&ChartColors::default(), ThemeMode::current()),
             config: NetworkConfig::default(),
             refresh_rate: 1000,
         }

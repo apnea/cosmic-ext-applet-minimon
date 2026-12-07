@@ -1,7 +1,7 @@
 use crate::{
     barchart::StackedBarSvg,
     colorpicker::DemoGraph,
-    config::{ChartColors, ChartKind, ColorVariant, CpuConfig, DeviceKind},
+    config::{ChartColors, ChartKind, ColorVariant, CpuConfig, DeviceKind, ThemeMode},
     fl,
     sensors::INVALID_IMG,
     svg_graph::SvgColors,
@@ -176,9 +176,9 @@ impl DemoGraph for Cpu {
         self.config.colors()
     }
 
-    fn set_colors(&mut self, colors: &ChartColors) {
+    fn set_colors(&mut self, colors: &ChartColors, mode: ThemeMode) {
         *self.config.colors_mut() = *colors;
-        self.svg_colors.set_colors(colors);
+        self.svg_colors.set_colors(colors, mode);
     }
 
     fn color_choices(&self) -> Vec<(&'static str, ColorVariant)> {
@@ -207,7 +207,7 @@ impl Sensor for Cpu {
     fn update_config(&mut self, config: &dyn Any, _refresh_rate: u32) {
         if let Some(cfg) = config.downcast_ref::<CpuConfig>() {
             self.config = cfg.clone();
-            self.svg_colors.set_colors(cfg.colors());
+            self.svg_colors.set_colors(cfg.colors(), ThemeMode::current());
         }
     }
 
@@ -240,6 +240,7 @@ impl Sensor for Cpu {
 
     #[cfg(feature = "lyon_charts")]
     fn chart<'a>(&self) -> cosmic::widget::Container<crate::app::Message, Theme, Renderer> {
+        let mode = ThemeMode::current();
         if self.config.kind == ChartKind::Ring {
             let latest = self.latest_sample();
             let mut value = String::with_capacity(10);
@@ -257,6 +258,7 @@ impl Sensor for Cpu {
                 latest as f32,
                 &value,
                 &self.config.colors,
+                mode,
             ))
         } else {
             chart_container!(crate::charts::line::LineChart::new(
@@ -265,6 +267,7 @@ impl Sensor for Cpu {
                 &VecDeque::new(),
                 Some(100.0),
                 &self.config.colors,
+                mode,
             ))
         }
     }
@@ -374,7 +377,7 @@ impl Sensor for Cpu {
                 move |choice| Message::SelectGraphType(DeviceKind::Cpu, choice),
             ))
             .add(ui::chart_color_row(
-                config.colors().graph1,
+                ui::chart_swatch(config.colors(), kind, ThemeMode::current()),
                 Message::ColorPickerOpen(DeviceKind::Cpu, kind, None),
             ))
             .into()
@@ -446,11 +449,11 @@ impl Cpu {
                 MAX_SAMPLES,
             ),
             graph_options: graph_opts,
-            svg_colors: SvgColors::new(&ChartColors::default()),
+            svg_colors: SvgColors::new(&ChartColors::default(), ThemeMode::current()),
             config: CpuConfig::default(),
             name,
         };
-        cpu.set_colors(&ChartColors::default());
+        cpu.set_colors(&ChartColors::default(), ThemeMode::current());
         cpu
     }
 

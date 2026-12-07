@@ -205,6 +205,9 @@ pub struct Minimon {
     // Tracks whether any chart or value is showing on the panel
     data_is_visible: bool,
 
+    // Tracks the last known system theme mode (dark/light) to detect changes
+    last_theme_dark: bool,
+
     // Used to measure value width, have to be cached because slow to load
     font_system: FontSystem,
 
@@ -370,6 +373,7 @@ impl cosmic::Application for Minimon {
             is_laptop,
             on_ac: true,
             data_is_visible: false,
+            last_theme_dark: true,
             font_system: FontSystem::new(),
             interface_font: None,
             value_cpu_width: None,
@@ -649,8 +653,11 @@ impl cosmic::Application for Minimon {
                 if self.interface_font.as_ref() != Some(&new_font) {
                     info!("Message::ThemeChanged. Font is now: {new_font:?}");
                     self.interface_font = Some(new_font);
-                    self.calculate_max_label_widths();
                 }
+                // Always recalculate to force a layout update on theme change
+                self.calculate_max_label_widths();
+                // Update sensor colors for new theme mode
+                self.update_sensor_colors_for_theme();
             }
 
             Message::TogglePopup => {
@@ -935,6 +942,15 @@ impl cosmic::Application for Minimon {
 
             Message::Tick => {
                 self.refresh_stats();
+                // Detect system theme mode changes and update sensor colors.
+                // ThemeChanged (from CosmicTk config) may fire before the
+                // global THEME is updated, so poll the core's authoritative
+                // system_theme_mode here to reliably catch the switch.
+                let is_dark = self.core.system_theme_mode().is_dark;
+                if is_dark != self.last_theme_dark {
+                    self.last_theme_dark = is_dark;
+                    self.update_sensor_colors_for_theme();
+                }
             }
 
             Message::SlowTimer => {
@@ -1407,6 +1423,19 @@ impl Minimon {
             }
         }
         self.calculate_max_label_widths();
+    }
+
+    fn update_sensor_colors_for_theme(&mut self) {
+        let rr = self.config.refresh_rate;
+        self.cpu.update_config(&self.config.cpu, rr);
+        self.cputemp.update_config(&self.config.cputemp, rr);
+        self.memory.update_config(&self.config.memory, rr);
+        self.systemload.update_config(&self.config.systemload, rr);
+        self.network1.update_config(&self.config.network1, rr);
+        self.network2.update_config(&self.config.network2, rr);
+        self.disks1.update_config(&self.config.disks1, rr);
+        self.disks2.update_config(&self.config.disks2, rr);
+        self.sync_gpu_configs();
     }
 
     /// Static information shown on the about page.

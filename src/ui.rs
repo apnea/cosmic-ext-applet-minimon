@@ -15,7 +15,7 @@ use cosmic::iced::{Alignment, Length};
 use cosmic::widget::{self, list, settings, text};
 
 use crate::app::Message;
-use crate::config::{ChartColors, ChartKind};
+use crate::config::{ChartColors, ChartKind, ThemeMode};
 use crate::fl;
 use crate::sensors::GraphOption;
 
@@ -215,10 +215,11 @@ pub fn chart_colors_row<'a>(color: Srgba<u8>, on_press: Message) -> Element<'a, 
 /// fixed orange to red gradient and only lets the background and the frame be
 /// changed. Previewing `graph1` there would show a color the chart never draws
 /// and the color picker cannot reach.
-pub fn chart_swatch(colors: &ChartColors, kind: ChartKind) -> Srgba<u8> {
+pub fn chart_swatch(colors: &ChartColors, kind: ChartKind, mode: ThemeMode) -> Srgba<u8> {
+    let theme_colors = colors.for_theme(mode);
     match kind {
-        ChartKind::Heat => colors.background,
-        _ => colors.graph1,
+        ChartKind::Heat => theme_colors.background,
+        _ => theme_colors.graph1,
     }
 }
 

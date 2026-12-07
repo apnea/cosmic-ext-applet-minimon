@@ -3,7 +3,7 @@ use sysinfo::{MemoryRefreshKind, System};
 
 use crate::{
     colorpicker::DemoGraph,
-    config::{ChartColors, ChartKind, ColorVariant, DeviceKind, MemoryConfig},
+    config::{ChartColors, ChartKind, ColorVariant, DeviceKind, MemoryConfig, ThemeMode},
     fl,
     sensors::INVALID_IMG,
     svg_graph::SvgColors,
@@ -138,9 +138,9 @@ impl DemoGraph for Memory {
         self.config.colors()
     }
 
-    fn set_colors(&mut self, colors: &ChartColors) {
+    fn set_colors(&mut self, colors: &ChartColors, mode: ThemeMode) {
         *self.config.colors_mut() = *colors;
-        self.svg_colors.set_colors(colors);
+        self.svg_colors.set_colors(colors, mode);
     }
 
     fn color_choices(&self) -> Vec<(&'static str, ColorVariant)> {
@@ -182,7 +182,7 @@ impl Sensor for Memory {
     fn update_config(&mut self, config: &dyn Any, _refresh_rate: u32) {
         if let Some(cfg) = config.downcast_ref::<MemoryConfig>() {
             self.config = cfg.clone();
-            self.svg_colors.set_colors(cfg.colors());
+            self.svg_colors.set_colors(cfg.colors(), ThemeMode::current());
         }
     }
 
@@ -218,6 +218,7 @@ impl Sensor for Memory {
     fn chart<'a>(
         &self,
     ) -> cosmic::widget::Container<crate::app::Message, cosmic::Theme, cosmic::Renderer> {
+        let mode = ThemeMode::current();
         if self.config.kind == ChartKind::Ring {
             let mut latest = self.latest_sample();
             let mut text = String::with_capacity(10);
@@ -244,6 +245,7 @@ impl Sensor for Memory {
                 latest as f32,
                 &text,
                 &self.config.colors,
+                mode,
             ))
         } else {
             chart_container!(crate::charts::line::LineChart::new(
@@ -252,6 +254,7 @@ impl Sensor for Memory {
                 &VecDeque::new(),
                 Some(self.total_memory),
                 &self.config.colors,
+                mode,
             ))
         }
     }
@@ -376,7 +379,7 @@ impl Sensor for Memory {
                 move |choice| Message::SelectGraphType(DeviceKind::Memory, choice),
             ))
             .add(ui::chart_color_row(
-                config.colors().graph1,
+                ui::chart_swatch(config.colors(), kind, ThemeMode::current()),
                 Message::ColorPickerOpen(DeviceKind::Memory, kind, None),
             ))
             .into()
@@ -415,9 +418,9 @@ impl Default for Memory {
             system,
             config: MemoryConfig::default(),
             graph_options: super::GRAPH_OPTIONS_RING_LINE.clone(),
-            svg_colors: SvgColors::new(&ChartColors::default()),
+            svg_colors: SvgColors::new(&ChartColors::default(), ThemeMode::current()),
         };
-        memory.set_colors(&ChartColors::default());
+        memory.set_colors(&ChartColors::default(), ThemeMode::current());
         memory
     }
 }

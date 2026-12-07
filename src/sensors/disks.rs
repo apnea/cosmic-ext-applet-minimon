@@ -4,7 +4,7 @@ use sysinfo::{DiskRefreshKind, Disks as DisksInfo};
 
 use crate::{
     colorpicker::DemoGraph,
-    config::{ChartColors, ChartKind, ColorVariant, DeviceKind, DisksConfig},
+    config::{ChartColors, ChartKind, ColorVariant, DeviceKind, DisksConfig, ThemeMode},
     fl,
     svg_graph::SvgColors,
 };
@@ -134,9 +134,9 @@ impl DemoGraph for Disks {
         self.config.colors()
     }
 
-    fn set_colors(&mut self, colors: &ChartColors) {
+    fn set_colors(&mut self, colors: &ChartColors, mode: ThemeMode) {
         *self.config.colors_mut() = *colors;
-        self.svg_colors.set_colors(colors);
+        self.svg_colors.set_colors(colors, mode);
     }
 
     fn color_choices(&self) -> Vec<(&'static str, ColorVariant)> {
@@ -160,7 +160,7 @@ impl Sensor for Disks {
     fn update_config(&mut self, config: &dyn Any, refresh_rate: u32) {
         if let Some(cfg) = config.downcast_ref::<DisksConfig>() {
             self.config = cfg.clone();
-            self.svg_colors.set_colors(cfg.colors());
+            self.svg_colors.set_colors(cfg.colors(), ThemeMode::current());
             self.refresh_rate = refresh_rate;
         }
     }
@@ -207,6 +207,7 @@ impl Sensor for Disks {
     fn chart(
         &self,
     ) -> cosmic::widget::Container<crate::app::Message, cosmic::Theme, cosmic::Renderer> {
+        let mode = ThemeMode::current();
         //A bit awkward, but to maintain compatibility with the SVG charts
         let mut colors = self.config.colors;
         match self.config.variant {
@@ -219,6 +220,7 @@ impl Sensor for Disks {
                     &self.read,
                     self.max_y,
                     &colors,
+                    mode,
                 ))
             }
             DisksVariant::Write => {
@@ -230,6 +232,7 @@ impl Sensor for Disks {
                     &VecDeque::new(),
                     self.max_y,
                     &colors,
+                    mode,
                 ))
             }
             DisksVariant::Read => {
@@ -335,10 +338,11 @@ impl Sensor for Disks {
         let variant = config.variant;
 
         // The read chart is drawn with the second graph color.
+        let theme_colors = config.colors().for_theme(ThemeMode::current());
         let swatch = if variant == DisksVariant::Read {
-            config.colors().graph2
+            theme_colors.graph2
         } else {
-            config.colors().graph1
+            theme_colors.graph1
         };
 
         settings::section()
@@ -380,7 +384,7 @@ impl Default for Disks {
             write: BoundedVecDeque::from_iter(std::iter::repeat_n(0, MAX_SAMPLES), MAX_SAMPLES),
             read: BoundedVecDeque::from_iter(std::iter::repeat_n(0, MAX_SAMPLES), MAX_SAMPLES),
             max_y: None,
-            svg_colors: SvgColors::new(&ChartColors::default()),
+            svg_colors: SvgColors::new(&ChartColors::default(), ThemeMode::current()),
             graph_options: super::GRAPH_OPTIONS_LINE_BARS.clone(),
             config: DisksConfig::default(),
             refresh_rate: 1000,
