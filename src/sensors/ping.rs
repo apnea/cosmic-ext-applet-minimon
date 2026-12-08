@@ -5,7 +5,7 @@ use std::any::Any;
 use std::collections::VecDeque;
 use std::io;
 use std::mem::MaybeUninit;
-use std::net::{SocketAddr, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -17,6 +17,7 @@ use cosmic::Element;
 use cosmic::widget::settings;
 use log::{error, info, warn};
 use socket2::{Domain, Protocol, Socket, Type};
+use sysinfo::Networks;
 
 use crate::{
     app::Message,
@@ -61,12 +62,30 @@ static COLOR_CHOICES: LazyLock<[(&'static str, ColorVariant); 4]> = LazyLock::ne
 });
 
 /// What one probe found.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Outcome {
-    /// A reply arrived after this many milliseconds.
-    Reply(f64),
-    /// No reply arrived in time.
-    Lost,
+#[derive(Debug, Clone, PartialEq)]
+struct Sample {
+    /// Round-trip time in milliseconds, `None` for a lost request.
+    rtt: Option<f64>,
+    /// The interface the request went through, when it could be told.
+    via: Option<String>,
+}
+
+/// What the worker reads before each probe.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct Target {
+    /// Name or IPv4 address to send echo requests to.
+    host: String,
+    /// The interface to send from: `None` follows the default route.
+    interface: Option<String>,
+}
+
+impl Target {
+    fn new(config: &PingConfig) -> Self {
+        Self {
+            host: config.host.clone(),
+            interface: config.interface.clone(),
+        }
+    }
 }
 
 /// How echo requests are sent.
@@ -88,10 +107,12 @@ pub struct Ping {
     replies: BoundedVecDeque<f64>,
     /// Round-trip time of the newest probe, `None` while the newest one is lost.
     latest: Option<f64>,
-    /// The host probed, read before each probe so that edits apply at once.
-    host: Arc<Mutex<String>>,
+    /// The interface the newest probe went through.
+    via: Option<String>,
+    /// What to probe, read before each probe so that edits apply at once.
+    target: Arc<Mutex<Target>>,
     /// Probe results not yet added to the series.
-    results: Option<Receiver<Outcome>>,
+    results: Option<Receiver<Sample>>,
     worker: Worker,
     svg_colors: SvgColors,
     graph_options: Vec<super::GraphOption>,
@@ -131,7 +152,8 @@ impl Default for Ping {
             jitter: zeros(),
             replies: BoundedVecDeque::new(usize::from(config.window)),
             latest: None,
-            host: Arc::new(Mutex::new(config.host.clone())),
+            via: None,
+            target: Arc::new(Mutex::new(Target::new(&config))),
             results: None,
             worker: Worker::default(),
             svg_colors: SvgColors::new(&ChartColors::default(), ThemeMode::current()),
@@ -158,8 +180,8 @@ impl Ping {
             .name("minimon-ping".to_owned())
             .spawn({
                 let stop = Arc::clone(&stop);
-                let host = Arc::clone(&self.host);
-                move || probe_loop(&host, &stop, &sender)
+                let target = Arc::clone(&self.target);
+                move || probe_loop(&target, &stop, &sender)
             });
         match thread {
             Ok(_) => {
@@ -211,12 +233,18 @@ impl Ping {
         self.latency.back().copied().unwrap_or(0.0)
     }
 
-    /// Forgets every reading, as after the host to probe changed.
+    /// The interface the newest probe went through, `None` while unknown.
+    pub fn interface_in_use(&self) -> Option<&str> {
+        self.via.as_deref()
+    }
+
+    /// Forgets every reading, as after the host or interface changed.
     fn reset_history(&mut self) {
         self.latency = zeros();
         self.jitter = zeros();
         self.replies.clear();
         self.latest = None;
+        self.via = None;
     }
 
     /// Keeps the `count` newest replies for the jitter window.
@@ -231,15 +259,16 @@ impl Ping {
     }
 
     /// Adds one probe result to both series.
-    fn record(&mut self, outcome: Outcome) {
-        match outcome {
-            Outcome::Reply(rtt) => {
+    fn record(&mut self, sample: Sample) {
+        self.via = sample.via;
+        match sample.rtt {
+            Some(rtt) => {
                 self.replies.push_back(rtt);
                 self.latest = Some(rtt);
                 self.latency.push_back(rtt);
                 self.jitter.push_back(standard_deviation(&self.replies));
             }
-            Outcome::Lost => {
+            None => {
                 // The dropping line shows the loss. It says nothing about the
                 // spread, so the window is left alone and its value is held.
                 self.latest = None;
@@ -255,12 +284,9 @@ impl Sensor for Ping {
         let Some(config) = config.downcast_ref::<PingConfig>() else {
             return;
         };
-        if config.host != self.config.host {
+        if Target::new(config) != *self.target.lock().unwrap_or_else(PoisonError::into_inner) {
             self.reset_history();
-            self.host
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone_from(&config.host);
+            *self.target.lock().unwrap_or_else(PoisonError::into_inner) = Target::new(config);
         }
         self.resize_window(usize::from(
             config
@@ -286,9 +312,9 @@ impl Sensor for Ping {
         let Some(results) = &self.results else {
             return;
         };
-        let outcomes: Vec<Outcome> = results.try_iter().collect();
-        for outcome in outcomes {
-            self.record(outcome);
+        let samples: Vec<Sample> = results.try_iter().collect();
+        for sample in samples {
+            self.record(sample);
         }
     }
 
@@ -404,21 +430,23 @@ impl DemoGraph for Ping {
 
 /// Probes the host once per interval until stopped, or until the sensor stops
 /// listening for its results.
-fn probe_loop(host: &Mutex<String>, stop: &AtomicBool, results: &Sender<Outcome>) {
+fn probe_loop(target: &Mutex<Target>, stop: &AtomicBool, results: &Sender<Sample>) {
     let mut prober = Prober::new();
     let mut next = Instant::now();
     while !stop.load(Ordering::Relaxed) {
-        let host = host
+        let target = target
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .trim()
-            .to_owned();
-        let outcome = if host.is_empty() {
-            Outcome::Lost
+            .clone();
+        let sample = if target.host.trim().is_empty() {
+            Sample {
+                rtt: None,
+                via: None,
+            }
         } else {
-            prober.probe(&host)
+            prober.probe(&target)
         };
-        if results.send(outcome).is_err() {
+        if results.send(sample).is_err() {
             break;
         }
 
@@ -438,7 +466,6 @@ fn probe_loop(host: &Mutex<String>, stop: &AtomicBool, results: &Sender<Outcome>
 #[derive(Debug)]
 struct Prober {
     transport: Transport,
-    socket: Option<IcmpSocket>,
     /// Number of the next request, which its reply carries back.
     sequence: u16,
     /// Whether a failure to run `ping` was already logged.
@@ -447,59 +474,60 @@ struct Prober {
 
 impl Prober {
     fn new() -> Self {
+        info!("Ping: sending echo requests through an ICMP socket");
         Self {
             transport: Transport::Icmp,
-            socket: None,
             sequence: 0,
             reported_unavailable: false,
         }
     }
 
-    fn probe(&mut self, host: &str) -> Outcome {
+    fn probe(&mut self, target: &Target) -> Sample {
+        // From the pinned interface when it has an address; an interface
+        // without one cannot carry the probes.
+        let source = target.interface.as_deref().and_then(interface_address);
+        let via = match &target.interface {
+            Some(name) if source.is_some() => Some(name.clone()),
+            Some(_) => None,
+            None => route_interface(&target.host),
+        };
+
         if self.transport == Transport::Icmp {
-            if self.socket.is_none() {
-                match IcmpSocket::new() {
-                    Ok(socket) => {
-                        info!("Ping: sending echo requests through an ICMP socket");
-                        self.socket = Some(socket);
-                    }
-                    Err(error) => self.use_command(&format!("no ICMP socket: {error}")),
-                }
-            }
-            if let Some(socket) = self.socket.as_mut() {
-                let Ok(address) = resolve(host) else {
+            if let Ok(mut socket) = IcmpSocket::new(source) {
+                let Ok(address) = resolve(&target.host) else {
                     // `ping` resolves the name with the same resolver.
-                    return Outcome::Lost;
+                    return Sample { rtt: None, via };
                 };
-                let request = socket.request(address, self.sequence);
-                match request {
+                match socket.request(address, self.sequence) {
                     Ok(reply) => {
                         self.sequence = self.sequence.wrapping_add(1);
-                        return reply.map_or(Outcome::Lost, Outcome::Reply);
+                        return Sample { rtt: reply, via };
                     }
                     Err(error) => {
                         self.use_command(&format!("the ICMP request failed: {error}"));
                     }
                 }
+            } else {
+                self.use_command("no ICMP socket");
             }
         }
 
-        match ping_command(host) {
-            Ok(reply) => reply.map_or(Outcome::Lost, Outcome::Reply),
+        let rtt = match ping_command(target, source) {
+            Ok(rtt) => rtt,
             Err(error) => {
                 if !self.reported_unavailable {
                     warn!("Ping: cannot run the ping command: {error}");
                     self.reported_unavailable = true;
                 }
-                Outcome::Lost
+                None
             }
-        }
+        };
+        Sample { rtt, via }
     }
 
     /// Sends the remaining probes with the `ping` command.
     fn use_command(&mut self, reason: &str) {
         info!("Ping: {reason}; falling back to the ping command");
-        self.socket = None;
         self.transport = Transport::Command;
     }
 }
@@ -515,9 +543,14 @@ struct IcmpSocket {
 }
 
 impl IcmpSocket {
-    fn new() -> io::Result<Self> {
+    fn new(source: Option<IpAddr>) -> io::Result<Self> {
+        let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::ICMPV4))?;
+        if let Some(address) = source {
+            // Sends from the pinned interface, as `ping -I <address>` does.
+            socket.bind(&SocketAddr::new(address, 0).into())?;
+        }
         Ok(Self {
-            socket: Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::ICMPV4))?,
+            socket,
             buffer: [MaybeUninit::new(0); REPLY_BUFFER_SIZE],
         })
     }
@@ -588,7 +621,7 @@ fn resolve(host: &str) -> io::Result<SocketAddr> {
 
 /// One probe with the system `ping`, which runs on the host when sandboxed.
 /// The result is `Ok(None)` when the request was lost.
-fn ping_command(host: &str) -> io::Result<Option<f64>> {
+fn ping_command(target: &Target, source: Option<IpAddr>) -> io::Result<Option<f64>> {
     let mut command = if in_flatpak() {
         let mut command = Command::new("flatpak-spawn");
         command.args(["--host", "ping"]);
@@ -596,10 +629,17 @@ fn ping_command(host: &str) -> io::Result<Option<f64>> {
     } else {
         Command::new("ping")
     };
+    // From the pinned interface's address; through the interface itself when
+    // it has none and `ping` may bind to its name.
+    if let Some(address) = source {
+        command.args(["-I", &address.to_string()]);
+    } else if let Some(interface) = &target.interface {
+        command.args(["-I", interface]);
+    }
     // `ping` follows the locale for its decimal separator; this one keeps its
     // output parseable.
     let output = command
-        .args(["-c", "1", "-W", "1", "-n", host])
+        .args(["-c", "1", "-W", "1", "-n", target.host.trim()])
         .env("LC_ALL", "C")
         .output()?;
     Ok(parse_ping_time(&String::from_utf8_lossy(&output.stdout)))
@@ -607,6 +647,44 @@ fn ping_command(host: &str) -> io::Result<Option<f64>> {
 
 fn in_flatpak() -> bool {
     std::env::var("FLATPAK_ID").is_ok()
+}
+
+/// The IPv4 address of an interface, from the same list the Network probe's
+/// interface selection offers.
+fn interface_address(name: &str) -> Option<IpAddr> {
+    let networks = Networks::new_with_refreshed_list();
+    networks
+        .iter()
+        .find(|(interface, _)| interface.as_str() == name)
+        .and_then(|(_, data)| {
+            data.ip_networks()
+                .iter()
+                .map(|network| network.addr)
+                .find(IpAddr::is_ipv4)
+        })
+}
+
+/// The interface the kernel sends to `host` through, without sending anything.
+fn route_interface(host: &str) -> Option<String> {
+    let address = route_source_address(host)?;
+    let networks = Networks::new_with_refreshed_list();
+    networks
+        .iter()
+        .find(|(_, data)| {
+            data.ip_networks()
+                .iter()
+                .any(|network| network.addr == address)
+        })
+        .map(|(name, _)| name.clone())
+}
+
+/// The source address the kernel picks for `host`, by connecting a UDP socket
+/// to it: `connect` on UDP only asks the routing table.
+fn route_source_address(host: &str) -> Option<IpAddr> {
+    let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    let address = resolve(host).ok()?;
+    socket.connect((address.ip(), 9)).ok()?;
+    Some(socket.local_addr().ok()?.ip())
 }
 
 /// The round-trip time of a `ping` reply line, in milliseconds.
@@ -665,9 +743,31 @@ mod tests {
     fn sensor_with(replies: &[f64]) -> Ping {
         let mut ping = Ping::default();
         for rtt in replies {
-            ping.record(Outcome::Reply(*rtt));
+            ping.record(reply(*rtt));
         }
         ping
+    }
+
+    /// A reply, as the worker reports it: no interface is known in the tests.
+    fn reply(rtt: f64) -> Sample {
+        Sample {
+            rtt: Some(rtt),
+            via: None,
+        }
+    }
+
+    fn lost() -> Sample {
+        Sample {
+            rtt: None,
+            via: None,
+        }
+    }
+
+    fn target(host: &str, interface: Option<&str>) -> Target {
+        Target {
+            host: host.to_owned(),
+            interface: interface.map(str::to_owned),
+        }
     }
 
     fn color(style: cosmic::theme::Text) -> cosmic::iced::Color {
@@ -719,7 +819,7 @@ mod tests {
         let mut ping = sensor_with(&[10.0, 12.0]);
         assert_eq!(ping.jitter_label(), "±1.0 ms");
 
-        ping.record(Outcome::Lost);
+        ping.record(lost());
         assert_eq!(ping.latency_label(), "—");
         // The bottom of the chart.
         assert_eq!(ping.current_latency(), 0.0);
@@ -727,7 +827,7 @@ mod tests {
         // The lost request is not part of the window.
         assert_eq!(ping.replies.len(), 2);
 
-        ping.record(Outcome::Reply(12.0));
+        ping.record(reply(12.0));
         assert_eq!(ping.latency_label(), "12.0 ms");
         assert_eq!(ping.jitter_label(), "±0.9 ms");
     }
@@ -737,9 +837,9 @@ mod tests {
         let mut ping = Ping::default();
         let (sender, results) = mpsc::channel();
         ping.results = Some(results);
-        assert!(sender.send(Outcome::Reply(10.0)).is_ok());
-        assert!(sender.send(Outcome::Lost).is_ok());
-        assert!(sender.send(Outcome::Reply(12.0)).is_ok());
+        assert!(sender.send(reply(10.0)).is_ok());
+        assert!(sender.send(lost()).is_ok());
+        assert!(sender.send(reply(12.0)).is_ok());
         ping.update();
         assert_eq!(
             ping.latency
@@ -760,7 +860,7 @@ mod tests {
     fn history_is_bounded_and_cleared_for_a_new_host() {
         let mut ping = Ping::default();
         for _ in 0..MAX_SAMPLES + 5 {
-            ping.record(Outcome::Reply(10.0));
+            ping.record(reply(10.0));
         }
         assert_eq!(ping.latency.len(), MAX_SAMPLES);
         assert_eq!(ping.jitter.len(), MAX_SAMPLES);
@@ -768,14 +868,14 @@ mod tests {
         let mut config = PingConfig::default();
         config.host = "example.com".to_owned();
         ping.update_config(&config, 0);
-        assert_eq!(*ping.host.lock().unwrap(), "example.com");
+        assert_eq!(ping.target.lock().unwrap().host, "example.com");
         assert!(ping.latency.iter().all(|value| *value == 0.0));
         assert!(ping.jitter.iter().all(|value| *value == 0.0));
         assert_eq!(ping.latency_label(), "—");
         assert_eq!(ping.jitter_label(), "—");
 
         // The same host again leaves the history alone.
-        ping.record(Outcome::Reply(10.0));
+        ping.record(reply(10.0));
         ping.update_config(&config, 0);
         assert_eq!(ping.current_latency(), 10.0);
     }
@@ -861,16 +961,20 @@ mod tests {
     #[ignore = "needs an ICMP socket and the ping command"]
     fn loopback_answers_both_probes() {
         let address = resolve("127.0.0.1").unwrap();
-        let mut socket = IcmpSocket::new().expect("an unprivileged ICMP socket");
+        let mut socket = IcmpSocket::new(None).expect("an unprivileged ICMP socket");
         let rtt = socket
             .request(address, 1)
             .unwrap()
             .expect("a reply from the loopback address");
         assert!((0.0..1000.0).contains(&rtt));
-        assert!(ping_command("127.0.0.1").unwrap().is_some());
+        assert!(
+            ping_command(&target("127.0.0.1", None), None)
+                .unwrap()
+                .is_some()
+        );
 
         let mut prober = Prober::new();
-        assert!(matches!(prober.probe("127.0.0.1"), Outcome::Reply(_)));
+        assert!(prober.probe(&target("127.0.0.1", None)).rtt.is_some());
         assert_eq!(prober.transport, Transport::Icmp);
         assert_eq!(prober.sequence, 1);
     }
@@ -898,13 +1002,16 @@ mod tests {
     fn the_ping_command_is_used_once_the_socket_is_given_up() {
         let mut prober = Prober::new();
         prober.use_command("test");
-        assert!(matches!(prober.probe("127.0.0.1"), Outcome::Reply(_)));
+        assert!(prober.probe(&target("127.0.0.1", None)).rtt.is_some());
         assert_eq!(prober.transport, Transport::Command);
     }
 
     #[test]
     #[ignore = "asks the resolver"]
     fn a_name_without_an_address_is_lost() {
-        assert_eq!(Prober::new().probe("minimon.invalid"), Outcome::Lost);
+        assert_eq!(
+            Prober::new().probe(&target("minimon.invalid", None)).rtt,
+            None
+        );
     }
 }

@@ -273,6 +273,7 @@ pub enum Message {
     TogglePingLabel(bool),
     TogglePingIcon(bool),
     PingHostChanged(String),
+    PingInterfaceSelected(usize),
     PingWindowChanged(u16),
 
     ToggleDisksCombined(bool),
@@ -1229,6 +1230,16 @@ impl cosmic::Application for Minimon {
                 self.save_config();
             }
 
+            Message::PingInterfaceSelected(index) => {
+                info!("Message::PingInterfaceSelected({index})");
+                let interfaces = self.network1.interface_names();
+                self.config.ping.interface = match index {
+                    0 => None,
+                    index => interfaces.get(index - 1).cloned(),
+                };
+                self.save_config();
+            }
+
             Message::PingWindowChanged(window) => {
                 info!("Message::PingWindowChanged({window})");
                 self.config.ping.window = window.clamp(PING_WINDOW_RANGE.0, PING_WINDOW_RANGE.1);
@@ -2099,6 +2110,16 @@ impl Minimon {
             .ping
             .window
             .clamp(PING_WINDOW_RANGE.0, PING_WINDOW_RANGE.1);
+        let interfaces = self.network1.interface_names();
+        let mut interface_options = vec![fl!("ping-interface-automatic")];
+        interface_options.extend(interfaces.iter().cloned());
+        let selected = match &self.config.ping.interface {
+            None => Some(0),
+            Some(name) => interfaces
+                .iter()
+                .position(|interface| interface == name)
+                .map(|index| index + 1),
+        };
         let device = settings::section()
             .add(
                 settings::item::builder(fl!("enable-label"))
@@ -2113,6 +2134,20 @@ impl Minimon {
                 widget::text_input("", self.config.ping.host.clone())
                     .width(180)
                     .on_input(Message::PingHostChanged),
+            ))
+            .add(ui::control_row(
+                fl!("ping-interface"),
+                widget::dropdown(interface_options, selected, Message::PingInterfaceSelected)
+                    .width(180),
+            ))
+            .add(ui::control_row(
+                fl!("ping-interface-in-use"),
+                widget::text::body(
+                    self.ping
+                        .interface_in_use()
+                        .unwrap_or("—")
+                        .to_owned(),
+                ),
             ))
             .add(ui::control_row(
                 fl!("ping-window"),

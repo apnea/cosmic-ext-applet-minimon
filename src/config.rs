@@ -784,6 +784,8 @@ pub const PING_WINDOW_RANGE: (u16, u16) = (5, 120);
 make_config!(PingConfig {
     /// Name or IPv4 address the echo requests are sent to.
     pub host: String,
+    /// The interface to probe through: `None` follows the default route.
+    pub interface: Option<String>,
     /// Newest replies the jitter is computed over.
     pub window: u16,
 });
@@ -799,6 +801,7 @@ impl Default for PingConfig {
             chart: ChartKind::Line,
             colors: Colors::new(DeviceKind::Ping),
             host: "google.com".to_owned(),
+            interface: None,
             window: 20,
         }
     }
