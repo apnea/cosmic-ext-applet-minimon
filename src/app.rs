@@ -224,7 +224,6 @@ pub struct Minimon {
     value_gpu_width: Option<f32>,
     value_network_width: Option<f32>,
     value_ping_width: Option<f32>,
-    value_jitter_width: Option<f32>,
     value_disks_width: Option<f32>,
     value_w_width: Option<f32>,
     value_systemload_width: Option<f32>,
@@ -396,7 +395,6 @@ impl cosmic::Application for Minimon {
             value_gpu_width: None,
             value_network_width: None,
             value_ping_width: None,
-            value_jitter_width: None,
             value_disks_width: None,
             value_w_width: None,
             value_systemload_width: None,
@@ -2667,7 +2665,7 @@ impl Minimon {
                     .into(),
                     widget::space::vertical().into(),
                     Row::from_vec(vec![
-                        self.figure_value(self.ping.jitter_label(), self.value_jitter_width)
+                        self.figure_value(self.ping.jitter_label(), self.value_ping_width)
                             .class(self.ping.jitter_value_style())
                             .into(),
                     ])
@@ -3258,7 +3256,6 @@ impl Minimon {
             };
 
             self.value_ping_width = self.measure_text_width("888.8 ms", &attrs);
-            self.value_jitter_width = self.measure_text_width("±88.8 ms", &attrs);
 
             self.value_disks_width = if is_horizontal {
                 self.measure_text_width("8.88 MB/s", &attrs)

@@ -42,8 +42,6 @@ const PROBE_INTERVAL: Duration = Duration::from_secs(1);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 /// Shown where there is no reading.
 const NO_VALUE: &str = "—";
-/// Names the jitter as the spread around the latency.
-const JITTER_PREFIX: &str = "±";
 const ECHO_REPLY: u8 = 0;
 const ECHO_REQUEST: u8 = 8;
 /// Body of every request, recognising its reply.
@@ -209,10 +207,7 @@ impl Ping {
         if self.replies.len() < 2 {
             return NO_VALUE.to_owned();
         }
-        format!(
-            "{JITTER_PREFIX}{}",
-            format_milliseconds(self.current_jitter())
-        )
+        format_milliseconds(self.current_jitter())
     }
 
     pub fn latency_value_style(&self) -> cosmic::theme::Text {
@@ -782,7 +777,7 @@ mod tests {
         let ping = sensor_with(&[10.0, 10.0, 10.0, 16.0]);
         assert_eq!(standard_deviation(&ping.replies), 6.75f64.sqrt());
         assert_eq!(ping.latency_label(), "16.0 ms");
-        assert_eq!(ping.jitter_label(), "±2.6 ms");
+        assert_eq!(ping.jitter_label(), "2.6 ms");
         // A single reply has no spread to show yet.
         assert_eq!(sensor_with(&[10.0]).jitter_label(), "—");
     }
@@ -800,7 +795,7 @@ mod tests {
                 .copied()
                 .eq([10.0, 10.0, 10.0, 10.0, 20.0])
         );
-        assert_eq!(ping.jitter_label(), "±4.0 ms");
+        assert_eq!(ping.jitter_label(), "4.0 ms");
 
         // A larger window waits for the replies to fill it.
         config.window = 6;
@@ -817,19 +812,19 @@ mod tests {
     #[test]
     fn a_lost_request_drops_the_latency_line_and_leaves_the_jitter_alone() {
         let mut ping = sensor_with(&[10.0, 12.0]);
-        assert_eq!(ping.jitter_label(), "±1.0 ms");
+        assert_eq!(ping.jitter_label(), "1.0 ms");
 
         ping.record(lost());
         assert_eq!(ping.latency_label(), "—");
         // The bottom of the chart.
         assert_eq!(ping.current_latency(), 0.0);
-        assert_eq!(ping.jitter_label(), "±1.0 ms");
+        assert_eq!(ping.jitter_label(), "1.0 ms");
         // The lost request is not part of the window.
         assert_eq!(ping.replies.len(), 2);
 
         ping.record(reply(12.0));
         assert_eq!(ping.latency_label(), "12.0 ms");
-        assert_eq!(ping.jitter_label(), "±0.9 ms");
+        assert_eq!(ping.jitter_label(), "0.9 ms");
     }
 
     #[test]
