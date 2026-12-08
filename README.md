@@ -6,6 +6,7 @@ A configurable applet for displaying the following:
 * CPU temperature
 * Memory usage
 * Network utilization
+* Ping latency and jitter
 * Disk activity
 * GPU and VRAM usage on Nvidia and AMD GPUs. 
 
@@ -14,6 +15,14 @@ Can sit in the panel or Dock. Configurable refresh rate and many display options
 Enable System Load in the applet settings to show its values, chart, or both.
 The values show the 1-, 5-, and 15-minute load averages; the chart shows all
 three averages in distinct, configurable colors with a shared adaptive scale. System Load is disabled by default.
+
+Enable Ping in the applet settings to show its values, chart, or both.
+One echo request per second is sent to a configurable host (`google.com` by
+default), through an ICMP socket where the system allows one and with the
+`ping` command otherwise. The first value is the round-trip time of the newest
+request and the second the standard deviation of the newest replies, like
+`ping`'s `mdev`. A request without a reply within one second drops the line to
+the bottom of the chart. Ping is disabled by default.
 
 ## Chart types
 

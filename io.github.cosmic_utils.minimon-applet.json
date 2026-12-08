@@ -7,6 +7,7 @@
   "command": "cosmic-ext-applet-minimon",
   "finish-args": [
     "--socket=wayland",
+    "--share=network",
     "--filesystem=xdg-config/cosmic:rw",
     "--talk-name=com.system76.CosmicSettingsDaemon.*",
     "--talk-name=com.system76.CosmicSettingsDaemon",
@@ -36,6 +37,7 @@
         "install -Dm0644 ./res/icons/apps/io.github.cosmic_utils.minimon-applet-gpu.svg /app/share/icons/hicolor/scalable/apps/io.github.cosmic_utils.minimon-applet-gpu.svg",
         "install -Dm0644 ./res/icons/apps/io.github.cosmic_utils.minimon-applet-harddisk.svg /app/share/icons/hicolor/scalable/apps/io.github.cosmic_utils.minimon-applet-harddisk.svg",
         "install -Dm0644 ./res/icons/apps/io.github.cosmic_utils.minimon-applet-network.svg /app/share/icons/hicolor/scalable/apps/io.github.cosmic_utils.minimon-applet-network.svg",
+        "install -Dm0644 ./res/icons/apps/io.github.cosmic_utils.minimon-applet-ping.svg /app/share/icons/hicolor/scalable/apps/io.github.cosmic_utils.minimon-applet-ping.svg",
         "install -Dm0644 ./res/icons/apps/io.github.cosmic_utils.minimon-applet-ram.svg /app/share/icons/hicolor/scalable/apps/io.github.cosmic_utils.minimon-applet-ram.svg",
         "install -Dm0644 ./res/icons/apps/io.github.cosmic_utils.minimon-applet-temperature.svg /app/share/icons/hicolor/scalable/apps/io.github.cosmic_utils.minimon-applet-temperature.svg"
       ],

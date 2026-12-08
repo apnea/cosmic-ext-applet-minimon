@@ -36,7 +36,7 @@ use crate::barchart::StackedBarSvg;
 use crate::colorpicker::ColorPicker;
 use crate::config::{
     ChartColors, ChartKind, ColorVariant, ContentType, DeviceKind, DisksVariant, GpuConfig,
-    NetworkVariant,
+    NetworkVariant, PING_WINDOW_RANGE,
 };
 use crate::sensors::cpu::Cpu;
 use crate::sensors::cputemp::CpuTemp;
@@ -45,6 +45,7 @@ use crate::sensors::gpu::GpuType;
 use crate::sensors::gpus::{Gpu, Gpus};
 use crate::sensors::memory::Memory;
 use crate::sensors::network::{self, Network};
+use crate::sensors::ping::Ping;
 use crate::sensors::systemload::SystemLoad;
 use crate::sensors::{Sensor, TempUnit};
 use crate::system_monitors;
@@ -64,6 +65,7 @@ const TEMP_ICON: &str = "io.github.cosmic_utils.minimon-applet-temperature";
 const RAM_ICON: &str = "io.github.cosmic_utils.minimon-applet-ram";
 const GPU_ICON: &str = "io.github.cosmic_utils.minimon-applet-gpu";
 const NETWORK_ICON: &str = "io.github.cosmic_utils.minimon-applet-network";
+const PING_ICON: &str = "io.github.cosmic_utils.minimon-applet-ping";
 const DISK_ICON: &str = "io.github.cosmic_utils.minimon-applet-harddisk";
 
 const DEFAULT_MONITOR: &str = "COSMIC System Monitor";
@@ -82,6 +84,8 @@ pub static SETTINGS_MEMORY_CHOICE: LazyLock<&'static str> =
     LazyLock::new(|| fl!("settings-memory").leak());
 pub static SETTINGS_NETWORK_CHOICE: LazyLock<&'static str> =
     LazyLock::new(|| fl!("settings-network").leak());
+pub static SETTINGS_PING_CHOICE: LazyLock<&'static str> =
+    LazyLock::new(|| fl!("settings-ping").leak());
 pub static SETTINGS_DISKS_CHOICE: LazyLock<&'static str> =
     LazyLock::new(|| fl!("settings-disks").leak());
 pub static SETTINGS_GPU_CHOICE: LazyLock<&'static str> =
@@ -137,6 +141,7 @@ pub enum SettingsVariant {
     SystemLoad,
     Network,
     NetworkInterfaces,
+    Ping,
     Disks,
     Gpu(String),
     About,
@@ -167,6 +172,7 @@ pub struct Minimon {
     systemload: SystemLoad,
     network1: Network,
     network2: Network,
+    ping: Ping,
     disks1: Disks,
     disks2: Disks,
     gpus: Gpus,
@@ -217,6 +223,8 @@ pub struct Minimon {
     value_cpu_width: Option<f32>,
     value_gpu_width: Option<f32>,
     value_network_width: Option<f32>,
+    value_ping_width: Option<f32>,
+    value_jitter_width: Option<f32>,
     value_disks_width: Option<f32>,
     value_w_width: Option<f32>,
     value_systemload_width: Option<f32>,
@@ -260,6 +268,12 @@ pub enum Message {
     ToggleAdaptiveNet(NetworkVariant, bool),
     NetworkSelectUnit(NetworkVariant, usize),
     TextInputBandwidthChanged(NetworkVariant, String),
+    TogglePingChart(bool),
+    TogglePingValue(bool),
+    TogglePingLabel(bool),
+    TogglePingIcon(bool),
+    PingHostChanged(String),
+    PingWindowChanged(u16),
 
     ToggleDisksCombined(bool),
     ToggleDisksChart(DisksVariant, bool),
@@ -358,6 +372,7 @@ impl cosmic::Application for Minimon {
             systemload: SystemLoad::default(),
             network1: Network::default(),
             network2: Network::default(),
+            ping: Ping::default(),
             disks1: Disks::default(),
             disks2: Disks::default(),
             gpus,
@@ -379,6 +394,8 @@ impl cosmic::Application for Minimon {
             value_cpu_width: None,
             value_gpu_width: None,
             value_network_width: None,
+            value_ping_width: None,
+            value_jitter_width: None,
             value_disks_width: None,
             value_w_width: None,
             value_systemload_width: None,
@@ -499,6 +516,9 @@ impl cosmic::Application for Minimon {
                     ContentType::NetworkUsage => {
                         elements.extend(self.network_panel_ui(horizontal));
                     }
+                    ContentType::Ping => {
+                        elements.extend(self.ping_panel_ui());
+                    }
                     ContentType::DiskUsage => {
                         elements.extend(self.disks_panel_ui(horizontal));
                     }
@@ -600,6 +620,7 @@ impl cosmic::Application for Minimon {
                 Some(SettingsVariant::Memory) => self.memory_settings_page(),
                 Some(SettingsVariant::Network) => self.network_settings_page(),
                 Some(SettingsVariant::NetworkInterfaces) => self.network_interfaces_page(),
+                Some(SettingsVariant::Ping) => self.ping_settings_page(),
                 Some(SettingsVariant::Disks) => self.disks_settings_page(),
                 Some(SettingsVariant::Gpu(id)) => self.gpu_settings_page(id),
                 Some(SettingsVariant::About) => self.about_settings_page(),
@@ -667,6 +688,7 @@ impl cosmic::Application for Minimon {
                     self.colorpicker.deactivate();
                     // but have to go back to sleep if settings closed
                     self.maybe_stop_gpus();
+                    self.sync_ping();
                     return cosmic::surface::surface_task(cosmic::surface::action::destroy_popup(
                         p,
                     ));
@@ -706,6 +728,7 @@ impl cosmic::Application for Minimon {
                 if self.popup.as_ref() == Some(&id) {
                     self.colorpicker.deactivate();
                     self.popup = None;
+                    self.sync_ping();
                 }
             }
             Message::ColorPickerOpen(device, kind, id) => {
@@ -729,6 +752,9 @@ impl cosmic::Application for Minimon {
                     DeviceKind::Network(variant) => {
                         let (network, _config) = network_select!(self, variant);
                         self.colorpicker.activate(device, network.demo_graph());
+                    }
+                    DeviceKind::Ping => {
+                        self.colorpicker.activate(device, self.ping.demo_graph());
                     }
                     DeviceKind::Disks(variant) => {
                         let (disks, _) = disks_select!(self, variant);
@@ -916,6 +942,10 @@ impl cosmic::Application for Minimon {
                         network.set_graph_kind(kind);
                         config.chart = kind;
                     }
+                    DeviceKind::Ping => {
+                        self.ping.set_graph_kind(kind);
+                        self.config.ping.chart = kind;
+                    }
                     DeviceKind::Disks(variant) => {
                         let (disks, config) = disks_select!(self, variant);
                         disks.set_graph_kind(kind);
@@ -1041,6 +1071,7 @@ impl cosmic::Application for Minimon {
                         let (_, config) = network_select!(self, variant);
                         config.use_graph_colors = enabled;
                     }
+                    DeviceKind::Ping => self.config.ping.use_graph_colors = enabled,
                     DeviceKind::Disks(variant) => {
                         let (_, config) = disks_select!(self, variant);
                         config.use_graph_colors = enabled;
@@ -1165,6 +1196,42 @@ impl cosmic::Application for Minimon {
                 info!("Message::ToggleNetIcon({toggled:?})");
                 let (_, config) = network_select!(self, variant);
                 config.show_icon(toggled);
+                self.save_config();
+            }
+
+            Message::TogglePingChart(toggled) => {
+                info!("Message::TogglePingChart({toggled:?})");
+                self.config.ping.show_chart(toggled);
+                self.save_config();
+            }
+
+            Message::TogglePingValue(toggled) => {
+                info!("Message::TogglePingValue({toggled:?})");
+                self.config.ping.show_value(toggled);
+                self.save_config();
+            }
+
+            Message::TogglePingLabel(toggled) => {
+                info!("Message::TogglePingLabel({toggled:?})");
+                self.config.ping.show_label(toggled);
+                self.save_config();
+            }
+
+            Message::TogglePingIcon(toggled) => {
+                info!("Message::TogglePingIcon({toggled:?})");
+                self.config.ping.show_icon(toggled);
+                self.save_config();
+            }
+
+            Message::PingHostChanged(host) => {
+                info!("Message::PingHostChanged({host:?})");
+                self.config.ping.host = host;
+                self.save_config();
+            }
+
+            Message::PingWindowChanged(window) => {
+                info!("Message::PingWindowChanged({window})");
+                self.config.ping.window = window.clamp(PING_WINDOW_RANGE.0, PING_WINDOW_RANGE.1);
                 self.save_config();
             }
 
@@ -1391,6 +1458,7 @@ impl Minimon {
         self.systemload.update_config(&config.systemload, rr);
         self.network1.update_config(&config.network1, rr);
         self.network2.update_config(&config.network2, rr);
+        self.ping.update_config(&config.ping, rr);
         self.disks1.update_config(&config.disks1, rr);
         self.disks2.update_config(&config.disks2, rr);
         self.sync_gpu_configs();
@@ -1415,6 +1483,7 @@ impl Minimon {
                 || self.config.network1.visible()
                 || (self.config.network1.variant != NetworkVariant::Combined
                     && self.config.network2.visible())
+                || self.config.ping.visible()
                 || self.config.disks1.visible()
                 || (self.config.disks1.variant != DisksVariant::Combined
                     && self.config.disks2.visible())
@@ -1422,6 +1491,7 @@ impl Minimon {
                 self.data_is_visible = true;
             }
         }
+        self.sync_ping();
         self.calculate_max_label_widths();
     }
 
@@ -1433,6 +1503,7 @@ impl Minimon {
         self.systemload.update_config(&self.config.systemload, rr);
         self.network1.update_config(&self.config.network1, rr);
         self.network2.update_config(&self.config.network2, rr);
+        self.ping.update_config(&self.config.ping, rr);
         self.disks1.update_config(&self.config.disks1, rr);
         self.disks2.update_config(&self.config.disks2, rr);
         self.sync_gpu_configs();
@@ -1659,6 +1730,15 @@ impl Minimon {
                 Message::Settings(Some(SettingsVariant::Network)),
             ))
             .add(ui::go_next_value_row(
+                *SETTINGS_PING_CHOICE,
+                format!(
+                    "{} | {}",
+                    self.ping.latency_label(),
+                    self.ping.jitter_label()
+                ),
+                Message::Settings(Some(SettingsVariant::Ping)),
+            ))
+            .add(ui::go_next_value_row(
                 *SETTINGS_DISKS_CHOICE,
                 disks,
                 Message::Settings(Some(SettingsVariant::Disks)),
@@ -1691,6 +1771,16 @@ impl Minimon {
                     Message::LaunchWebbrowser(TIP_URL.to_owned()),
                 )),
         )
+    }
+
+    /// The ping probe only runs while its readings can be seen: on the panel,
+    /// or on its settings page.
+    fn sync_ping(&mut self) {
+        if self.config.ping.visible() || self.popup.is_some() {
+            self.ping.restart();
+        } else {
+            self.ping.stop();
+        }
     }
 
     /// Settings that are not tied to a single sensor.
@@ -1771,6 +1861,7 @@ impl Minimon {
                     ContentType::SystemLoad => fl!("sensor-system-load"),
                     ContentType::MemoryUsage => fl!("settings-memory"),
                     ContentType::NetworkUsage => fl!("settings-network"),
+                    ContentType::Ping => fl!("settings-ping"),
                     ContentType::DiskUsage => fl!("settings-disks"),
                     ContentType::GpuInfo if self.has_gpus() => fl!("settings-gpu"),
                     ContentType::CpuTemp | ContentType::GpuInfo => return None,
@@ -2000,6 +2091,59 @@ impl Minimon {
         Column::new()
             .push(cosmic::widget::text::title3(fl!("net-interfaces")))
             .push(self.network1.interfaces_ui())
+    }
+
+    fn ping_settings_page(&self) -> SettingsColumn<'_> {
+        let window = self
+            .config
+            .ping
+            .window
+            .clamp(PING_WINDOW_RANGE.0, PING_WINDOW_RANGE.1);
+        let device = settings::section()
+            .add(
+                settings::item::builder(fl!("enable-label"))
+                    .toggler(self.config.ping.label_visible(), Message::TogglePingLabel),
+            )
+            .add(
+                settings::item::builder(fl!("enable-icon"))
+                    .toggler(self.config.ping.icon_visible(), Message::TogglePingIcon),
+            )
+            .add(ui::control_row(
+                fl!("ping-host"),
+                widget::text_input("", self.config.ping.host.clone())
+                    .width(180)
+                    .on_input(Message::PingHostChanged),
+            ))
+            .add(ui::control_row(
+                fl!("ping-window"),
+                spin_button(
+                    window.to_string(),
+                    window,
+                    1,
+                    PING_WINDOW_RANGE.0,
+                    PING_WINDOW_RANGE.1,
+                    Message::PingWindowChanged,
+                ),
+            ));
+
+        self.sensor_page(
+            *SETTINGS_PING_CHOICE,
+            None,
+            vec![
+                text::body(self.ping.latency_label())
+                    .class(self.ping.latency_value_style())
+                    .into(),
+                text::body(self.ping.jitter_label())
+                    .class(self.ping.jitter_value_style())
+                    .into(),
+            ],
+            Minimon::chart_preview(self.ping.chart(ui::PREVIEW_SIZE, ui::PREVIEW_SIZE)),
+            vec![
+                self.ping.settings_ui(),
+                device.into(),
+                widget::text::caption(fl!("ping-description")).into(),
+            ],
+        )
     }
 
     fn disks_settings_page(&self) -> SettingsColumn<'_> {
@@ -2465,6 +2609,57 @@ impl Minimon {
         elements
     }
 
+    fn ping_panel_ui(&'_ self) -> VecDeque<Element<'_, crate::app::Message>> {
+        let size = self.core.applet.suggested_size(false);
+
+        let mut elements: VecDeque<Element<Message>> = VecDeque::new();
+
+        let ping_has_content = self.config.ping.value_visible() || self.config.ping.chart_visible();
+
+        if self.config.ping.label_visible() && ping_has_content {
+            self.push_text_label(&mut elements, &fl!("label-ping"));
+        }
+
+        if self.config.ping.value_visible() {
+            elements.push_back(
+                Column::from_vec(vec![
+                    widget::space::vertical().into(),
+                    Row::from_vec(vec![
+                        self.figure_value(self.ping.latency_label(), self.value_ping_width)
+                            .class(self.ping.latency_value_style())
+                            .into(),
+                    ])
+                    .into(),
+                    widget::space::vertical().into(),
+                    Row::from_vec(vec![
+                        self.figure_value(self.ping.jitter_label(), self.value_jitter_width)
+                            .class(self.ping.jitter_value_style())
+                            .into(),
+                    ])
+                    .into(),
+                    widget::space::vertical().into(),
+                ])
+                .into(),
+            );
+        }
+
+        if self.config.ping.chart_visible() {
+            elements.push_back(
+                self.ping
+                    .chart(size.0, size.1)
+                    .height(size.0)
+                    .width(size.1)
+                    .into(),
+            );
+        }
+
+        if self.config.ping.icon_visible() && ping_has_content {
+            self.push_symbolic_icon(&mut elements, PING_ICON, true);
+        }
+
+        elements
+    }
+
     fn disks_panel_ui(&'_ self, horizontal: bool) -> VecDeque<Element<'_, crate::app::Message>> {
         let size = self.core.applet.suggested_size(false);
 
@@ -2709,6 +2904,9 @@ impl Minimon {
                 let (_, config) = network_select!(self, variant);
                 *config.colors_mut() = *colors;
             }
+            DeviceKind::Ping => {
+                *self.config.ping.colors_mut() = *colors;
+            }
             DeviceKind::Disks(variant) => {
                 let (_, config) = disks_select!(self, variant);
                 *config.colors_mut() = *colors;
@@ -2791,6 +2989,12 @@ impl Minimon {
             self.network1.update();
             self.network2.update();
         }
+
+        // The settings page shows its readings, so the probe also runs while it is open.
+        if all || self.config.ping.visible() {
+            self.ping.update();
+        }
+        self.sync_ping();
 
         let combined_disks = self.config.disks1.variant == DisksVariant::Combined;
 
@@ -3017,6 +3221,9 @@ impl Minimon {
                 (true, false) => self.measure_text_width("8.88M", &attrs),
                 (true, true) => self.measure_text_width("8.88 MB/s", &attrs),
             };
+
+            self.value_ping_width = self.measure_text_width("888.8 ms", &attrs);
+            self.value_jitter_width = self.measure_text_width("±88.8 ms", &attrs);
 
             self.value_disks_width = if is_horizontal {
                 self.measure_text_width("8.88 MB/s", &attrs)

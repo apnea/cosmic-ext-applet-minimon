@@ -118,3 +118,12 @@ net-all-interfaces = Monitor all network interfaces
 net-interfaces-description = Includes loopback, VPN and virtual interfaces. Turn off to choose interfaces for both download and upload.
 net-no-interfaces = No interfaces selected. Network traffic will be zero.
 net-interfaces = Network interfaces
+
+sensor-ping = Ping
+settings-ping = Ping
+label-ping = PING
+graph-ping-latency = Latency.
+graph-ping-jitter = Jitter.
+ping-host = Host
+ping-window = Jitter window (replies)
+ping-description = One echo request per second is sent to the host, an IPv4 address or a name. The first value is the round-trip time of the newest request, the second the spread of the newest replies. A request without a reply within one second drops the line to the bottom of the chart.

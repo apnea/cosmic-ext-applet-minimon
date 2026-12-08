@@ -372,6 +372,10 @@ pub fn line_stacked(
     svg
 }
 
+/// Latency charts are scaled against at least this many milliseconds, so a
+/// steady reading never sits on the top edge of the chart.
+pub const MIN_SCALE_MS: f64 = 1.0;
+
 pub fn double_line(
     samples: &VecDeque<u64>,
     samples2: &VecDeque<u64>,
@@ -380,38 +384,81 @@ pub fn double_line(
     max_y: Option<u64>,
 ) -> String {
     assert!(samples.len() == samples2.len());
+    double_line_scaled(
+        samples.iter().map(|value| *value as f64),
+        samples2.iter().map(|value| *value as f64),
+        graph_samples,
+        colors,
+        max_y.map(|max| max as f64),
+        40.0,
+    )
+}
 
+/// Two readings in milliseconds on a shared adaptive scale, such as a
+/// round-trip time and its jitter.
+pub fn double_line_ms(
+    samples: &VecDeque<f64>,
+    samples2: &VecDeque<f64>,
+    graph_samples: usize,
+    colors: &SvgColors,
+) -> String {
+    assert_eq!(samples.len(), samples2.len());
+    double_line_scaled(
+        samples.iter().copied(),
+        samples2.iter().copied(),
+        graph_samples,
+        colors,
+        None,
+        MIN_SCALE_MS,
+    )
+}
+
+/// The largest sample of any series, and never less than [`MIN_SCALE_MS`].
+pub fn max_sample(series: &[&VecDeque<f64>]) -> f64 {
+    series
+        .iter()
+        .flat_map(|samples| samples.iter().copied())
+        .fold(MIN_SCALE_MS, f64::max)
+}
+
+/// The shape shared by the two-line charts: both series on one scale, each
+/// with a translucent fill below its line. `floor` is the smallest scale the
+/// adaptive mode picks.
+fn double_line_scaled(
+    samples: impl ExactSizeIterator<Item = f64> + Clone,
+    samples2: impl ExactSizeIterator<Item = f64> + Clone,
+    graph_samples: usize,
+    colors: &SvgColors,
+    max_y: Option<f64>,
+    floor: f64,
+) -> String {
     let len = samples.len();
 
     let start = len.saturating_sub(graph_samples);
 
     let max = max_y.unwrap_or_else(|| {
-        let calculated_max = samples
-            .iter()
-            .chain(samples2.iter())
-            .copied()
-            .max()
-            .unwrap_or(40);
-        std::cmp::max(40, calculated_max) // Ensure min value is 40
+        samples
+            .clone()
+            .chain(samples2.clone())
+            .fold(floor, f64::max)
     });
 
     // Generate list of coordinates for line
-    let est_len = (samples.len() - start) * 10;
-    let scaling: f64 = 40.0 / max as f64;
+    let est_len = (len - start) * 10;
+    let scaling: f64 = 40.0 / max;
     let (indexed_string, indexed_string2) = samples
-        .iter()
         .skip(start)
-        .zip(samples2.iter().skip(start))
+        .zip(samples2.skip(start))
         .enumerate()
         .fold(
             (
                 String::with_capacity(est_len),
                 String::with_capacity(est_len),
             ),
-            |(mut acc1, mut acc2), (index, (&value1, &value2))| {
+            |(mut acc1, mut acc2), (index, (value1, value2))| {
                 let x = ((index * 2) + 1) as u32;
-                let y1 = (41.0 - (scaling * value1 as f64)).round() as u32;
-                let y2 = (41.0 - (scaling * value2 as f64)).round() as u32;
+                let y1 = (41.0 - (scaling * value1)).round() as u32;
+                let y2 = (41.0 - (scaling * value2)).round() as u32;
                 let _ = write!(&mut acc1, "{x},{y1} ");
                 let _ = write!(&mut acc2, "{x},{y2} ");
                 (acc1, acc2)
@@ -857,6 +904,36 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn double_line_scales_both_series_against_the_largest_sample() {
+        let colors = SvgColors::new(&ChartColors::default(), ThemeMode::Dark);
+        let first = VecDeque::from([0u64, 100, 40]);
+        let second = VecDeque::from([10u64, 20, 30]);
+        let svg = double_line(&first, &second, 21, &colors, None);
+        assert!(svg.contains(r#"points="1,41 3,1 5,25 ""#));
+        assert!(svg.contains(r#"points="1,37 3,33 5,29 ""#));
+
+        // A fixed scale is used as given, and only the newest samples are drawn.
+        let svg = double_line(&first, &second, 2, &colors, Some(200));
+        assert!(svg.contains(r#"points="1,21 3,33 ""#));
+        assert!(svg.contains(r#"points="1,37 3,35 ""#));
+    }
+
+    #[test]
+    fn double_line_ms_keeps_millisecond_readings_visible() {
+        let colors = SvgColors::new(&ChartColors::default(), ThemeMode::Dark);
+        let latency = VecDeque::from([0.5, 2.0, 1.0]);
+        let jitter = VecDeque::from([0.1, 0.2, 0.0]);
+        let svg = double_line_ms(&latency, &jitter, 21, &colors);
+        // The largest sample is 2 ms. It touches the top edge instead of being
+        // flattened against the 40 the byte charts start their scale at.
+        assert!(svg.contains(r#"points="1,31 3,1 5,21 ""#));
+        // A lost request, stored as zero, sits on the baseline.
+        assert!(svg.contains(r#"points="1,39 3,37 5,41 ""#));
+        assert_eq!(max_sample(&[&latency, &jitter]), 2.0);
+        assert_eq!(max_sample(&[&VecDeque::from([0.0_f64])]), MIN_SCALE_MS);
     }
 
     #[test]

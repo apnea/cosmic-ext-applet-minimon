@@ -156,6 +156,7 @@ pub mod gpu;
 pub mod gpus;
 pub mod memory;
 pub mod network;
+pub mod ping;
 pub mod systemload;
 
 /// How full a temperature bar is: `min_temp` sits at the bottom of the scale,

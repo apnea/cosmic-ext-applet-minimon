@@ -82,6 +82,7 @@ pub enum DeviceKind {
     SystemLoad,
     Memory,
     Network(NetworkVariant),
+    Ping,
     Disks(DisksVariant),
     Gpu,
     Vram,
@@ -96,6 +97,7 @@ impl std::fmt::Display for DeviceKind {
             DeviceKind::SystemLoad => write!(f, "{}", fl!("sensor-system-load")),
             DeviceKind::Memory => write!(f, "{}", fl!("sensor-memory")),
             DeviceKind::Network(_) => write!(f, "{}", fl!("sensor-network")),
+            DeviceKind::Ping => write!(f, "{}", fl!("sensor-ping")),
             DeviceKind::Disks(_) => write!(f, "{}", fl!("sensor-disks")),
             DeviceKind::Gpu => write!(f, "{}", fl!("sensor-gpu")),
             DeviceKind::Vram => write!(f, "{}", fl!("sensor-vram")),
@@ -251,6 +253,12 @@ impl ThemeChartColors {
                 ..Default::default()
             },
 
+            DeviceKind::Ping => ThemeChartColors {
+                graph1: rgba!(255, 165, 0, 85),
+                graph2: rgba!(171, 71, 188, 85),
+                ..Default::default()
+            },
+
             DeviceKind::Disks(_) => ThemeChartColors {
                 graph1: rgba!(255, 102, 0, 85),
                 graph2: rgba!(255, 255, 0, 85),
@@ -387,6 +395,15 @@ impl ThemeChartColors {
                 text: rgba!(0x33, 0x33, 0x33, 0xff),
                 graph1: rgba!(0x00, 0x66, 0xcc, 85),
                 graph2: rgba!(0x00, 0xcc, 0x00, 85),
+                ..Default::default()
+            },
+
+            DeviceKind::Ping => ThemeChartColors {
+                background: rgba!(0xf0, 0xf0, 0xf0, 0xff),
+                frame: rgba!(0x33, 0x33, 0x33, 0xff),
+                text: rgba!(0x33, 0x33, 0x33, 0xff),
+                graph1: rgba!(0xcc, 0x77, 0x00, 85),
+                graph2: rgba!(0x88, 0x33, 0xcc, 85),
                 ..Default::default()
             },
 
@@ -761,6 +778,32 @@ impl Default for NetworkConfig {
     }
 }
 
+/// Replies the ping jitter may be computed over.
+pub const PING_WINDOW_RANGE: (u16, u16) = (5, 120);
+
+make_config!(PingConfig {
+    /// Name or IPv4 address the echo requests are sent to.
+    pub host: String,
+    /// Newest replies the jitter is computed over.
+    pub window: u16,
+});
+
+impl Default for PingConfig {
+    fn default() -> Self {
+        Self {
+            chart_visible: false,
+            value_visible: false,
+            label_visible: false,
+            icon_visible: false,
+            use_graph_colors: false,
+            chart: ChartKind::Line,
+            colors: Colors::new(DeviceKind::Ping),
+            host: "google.com".to_owned(),
+            window: 20,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum DisksVariant {
     Write,
@@ -875,6 +918,7 @@ pub enum ContentType {
     SystemLoad,
     MemoryUsage,
     NetworkUsage,
+    Ping,
     DiskUsage,
     GpuInfo,
 }
@@ -896,6 +940,7 @@ impl Default for ContentOrder {
                 ContentType::NetworkUsage,
                 ContentType::DiskUsage,
                 ContentType::GpuInfo,
+                ContentType::Ping,
             ],
         }
     }
@@ -925,6 +970,9 @@ pub struct MinimonConfig {
     #[serde(default)]
     pub systemload: SystemLoadConfig,
 
+    #[serde(default)]
+    pub ping: PingConfig,
+
     pub network1: NetworkConfig,
     pub network2: NetworkConfig,
 
@@ -950,6 +998,7 @@ impl Default for MinimonConfig {
             cputemp: CpuTempConfig::default(),
             memory: MemoryConfig::default(),
             systemload: SystemLoadConfig::default(),
+            ping: PingConfig::default(),
             network1: NetworkConfig {
                 variant: NetworkVariant::Combined,
                 ..Default::default()
@@ -994,6 +1043,7 @@ mod tests {
             SystemLoadConfig,
             MemoryConfig,
             NetworkConfig,
+            PingConfig,
             DisksConfig,
             GpuUsageConfig,
             GpuVramConfig,
@@ -1053,6 +1103,7 @@ mod tests {
         let original = vec![
             ContentType::GpuInfo,
             ContentType::DiskUsage,
+            ContentType::Ping,
             ContentType::NetworkUsage,
             ContentType::MemoryUsage,
             ContentType::CpuTemp,
