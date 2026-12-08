@@ -19,3 +19,5 @@ target/
 /repo
 /flatpak-out
 cargo-sources.json
+
+.opencode
